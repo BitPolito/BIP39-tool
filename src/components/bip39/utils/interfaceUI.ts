@@ -3,6 +3,7 @@ import type { Language } from '../../../App';
 import type { WordCountTarget } from '../../../utils/entropyUtils';
 import type {
   AddressLeafData,
+  Bip85Application,
   BipStandard,
   ChangeIndex,
   CoinId,
@@ -24,9 +25,12 @@ export type BranchCache = Partial<
   >
 >;
 
+export type Bip85Cache = Partial<Record<string, string>>;
+
 export interface LanguageWalletEntry {
   wallet: HdWallet;
   branchCache: BranchCache;
+  bip85Cache: Bip85Cache;
 }
 
 export type LanguageWalletCache = Partial<Record<MnemonicLanguage, LanguageWalletEntry>>;
@@ -105,4 +109,23 @@ export interface MnemonicPhraseProps {
   onToggleCustomMnemonic: () => void;
   onCustomWordChange: (index: number, value: string) => void;
   onOpenEntropyVisualizer: () => void;
+}
+
+export interface Bip85PopupProps {
+  lang: Language;
+  application: Bip85Application;
+  mnemonicLanguage: MnemonicLanguage;
+  wordCount: 12 | 24;
+  byteLength: number;
+  index: number;
+  childKey: string;
+  hidePrivateInfo: boolean;
+  copiedId: string | null;
+  onApplicationChange: (application: Bip85Application) => void;
+  onLanguageChange: (language: MnemonicLanguage) => void;
+  onWordCountChange: (count: 12 | 24) => void;
+  onByteLengthChange: (byteLength: number) => void;
+  onIndexChange: (index: number) => void;
+  onCopy: (text: string, id: string) => void;
+  onClose: () => void;
 }

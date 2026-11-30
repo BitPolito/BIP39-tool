@@ -3,12 +3,18 @@ import iconKey from '../../assets/icons/icon-key.svg';
 import cowIconBlue from '../../assets/bitpolito/cow-icon-blue.svg';
 import cowIconWhite from '../../assets/bitpolito/cow-icon-white.svg';
 import {
+  createHdWalletFromMnemonic,
+  deriveBip85ChildKey,
   generateHdWallet,
+  resolveBip85ByteLength,
+  resolveBip85Index,
   translateHdWallet,
   deriveHdWalletFromMnemonic,
   validateUserMnemonic,
 } from './utils/derivationLogic';
 import type {
+  Bip85Application,
+  Bip85DerivationParams,
   BipStandard,
   CoinId,
   ChangeIndex,
@@ -26,11 +32,16 @@ import {
   CONTENT,
   MNEMONIC_LANGUAGE_OPTIONS,
   STANDARD_OPTIONS,
+  getBip85CacheKey,
   getBranchKey,
 } from './utils/utilsBip39';
 import DerivationTree from './DerivationTree';
 import { CheckIcon, CopyIcon } from './IntermediateNodes';
 import MnemonicPhrase from './MnemonicPhrase';
+import CowRain from './CowRain';
+import Bip85Popup from './Bip85Popup';
+
+const MASKED_PASSPHRASE = '••••••••';
 
 function ShieldIcon() {
   return (
@@ -84,10 +95,38 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
   const [hidePrivateInfo, setHidePrivateInfo] = useState<boolean>(false);
   const [isCustomMnemonic, setIsCustomMnemonic] = useState<boolean>(false);
   const [customWords, setCustomWords] = useState<string[]>(() => Array<string>(24).fill(''));
+  const [passphrase, setPassphrase] = useState<string>('');
+  const [showBip85, setShowBip85] = useState<boolean>(false);
+  const [bip85Application, setBip85Application] = useState<Bip85Application>('bip39');
+  const [bip85Language, setBip85Language] = useState<MnemonicLanguage>('english');
+  const [bip85WordCount, setBip85WordCount] = useState<12 | 24>(12);
+  const [bip85ByteLength, setBip85ByteLength] = useState<number>(32);
+  const [bip85Index, setBip85Index] = useState<number>(0);
+  const [cowRainKey, setCowRainKey] = useState<number>(0);
+  const [isCowRainActive, setIsCowRainActive] = useState<boolean>(false);
+  const cowRainTimerRef = useRef<number | null>(null);
   const customWordInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   // Keep a reference to all cached language wallet instances for cleanup
   const walletCacheRef = useRef<LanguageWalletCache>({});
+
+  const activeBip85Params = useMemo<Bip85DerivationParams>(
+    () => ({
+      application: bip85Application,
+      language: bip85Language,
+      wordCount: bip85WordCount,
+      byteLength: bip85ByteLength,
+      index: bip85Index,
+    }),
+    [bip85Application, bip85Language, bip85WordCount, bip85ByteLength, bip85Index],
+  );
+  const showBip85Ref = useRef<boolean>(showBip85);
+  const activeBip85ParamsRef = useRef<Bip85DerivationParams>(activeBip85Params);
+
+  useEffect(() => {
+    showBip85Ref.current = showBip85;
+    activeBip85ParamsRef.current = activeBip85Params;
+  }, [showBip85, activeBip85Params]);
 
   const activeEntry = walletCache[mnemonicLanguage] ?? null;
   const wallet = activeEntry?.wallet ?? null;
@@ -186,6 +225,7 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
       entry.wallet.getAddresses(targetStandard, targetOffset, 10, params);
 
     return {
+      ...entry,
       wallet: entry.wallet,
       branchCache: {
         ...entry.branchCache,
@@ -201,17 +241,46 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
   };
 
   /**
-   * Requirement 7: Call wipe() when closing the page to remove all data from cache.
+   * Ensures a language entry has the requested BIP85 child key cached when the BIP85 popup is visible.
+   */
+  const ensureBip85Derived = (
+    entry: LanguageWalletEntry,
+    params: Bip85DerivationParams,
+  ): LanguageWalletEntry => {
+    const key = getBip85CacheKey(params);
+    if (entry.bip85Cache[key] !== undefined) {
+      return entry;
+    }
+
+    const childKey = deriveBip85ChildKey(entry.wallet.rootNode, params);
+    return {
+      ...entry,
+      bip85Cache: {
+        ...entry.bip85Cache,
+        [key]: childKey,
+      },
+    };
+  };
+
+  /**
+   * Call wipe() when closing the page to remove all data from cache.
    */
   const wipe = useCallback(() => {
     for (const entry of Object.values(walletCacheRef.current)) {
       entry?.wallet.wipe();
     }
     walletCacheRef.current = {};
+    if (cowRainTimerRef.current !== null) {
+      window.clearTimeout(cowRainTimerRef.current);
+      cowRainTimerRef.current = null;
+    }
+    setIsCowRainActive(false);
     setWalletCache({});
     setAddressOffset(0);
     setCopiedId(null);
     setCustomWords(Array<string>(24).fill(''));
+    setPassphrase('');
+    setShowBip85(false);
     setIsCustomMnemonic(false);
   }, []);
 
@@ -252,10 +321,23 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
     setTimeout(() => setShowWipedToast(false), 3000);
   };
 
+  const triggerCowRain = useCallback(() => {
+    if (cowRainTimerRef.current !== null) {
+      window.clearTimeout(cowRainTimerRef.current);
+    }
+    setCowRainKey((prev) => prev + 1);
+    setIsCowRainActive(true);
+    cowRainTimerRef.current = window.setTimeout(() => {
+      setIsCowRainActive(false);
+      cowRainTimerRef.current = null;
+    }, 5000);
+  }, []);
+
   const applyCustomMnemonicToWallet = (
     nextWords: string[],
     targetWordCount: 12 | 24,
     targetLanguage: MnemonicLanguage,
+    targetPassphrase: string = passphrase,
   ) => {
     const validation = validateUserMnemonic(nextWords.slice(0, targetWordCount), targetLanguage);
     for (const entry of Object.values(walletCacheRef.current)) {
@@ -269,21 +351,72 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
       return;
     }
 
-    const customWallet = deriveHdWalletFromMnemonic(validation.normalizedMnemonic, targetLanguage);
-    const initialEntry = ensureBranchDerived(
-      { wallet: customWallet, branchCache: {} },
+    const customWallet = deriveHdWalletFromMnemonic(
+      validation.normalizedMnemonic,
+      targetLanguage,
+      targetPassphrase,
+    );
+    let initialEntry = ensureBranchDerived(
+      { wallet: customWallet, branchCache: {}, bip85Cache: {} },
       standard,
       coin,
       account,
       change,
       0,
     );
+    if (showBip85Ref.current) {
+      initialEntry = ensureBip85Derived(initialEntry, activeBip85ParamsRef.current);
+    }
     const nextCache: LanguageWalletCache = {
       [targetLanguage]: initialEntry,
     };
     walletCacheRef.current = nextCache;
     setWalletCache(nextCache);
     setAddressOffset(0);
+  };
+
+  const handlePassphraseChange = (nextPassphrase: string) => {
+    if (nextPassphrase.toLowerCase() === 'cow' && passphrase.toLowerCase() !== 'cow') {
+      triggerCowRain();
+    }
+    setPassphrase(nextPassphrase);
+
+    if (isCustomMnemonic) {
+      applyCustomMnemonicToWallet(customWords, wordCount, mnemonicLanguage, nextPassphrase);
+      return;
+    }
+
+    const currentEntry = walletCacheRef.current[mnemonicLanguage];
+    if (!currentEntry) return;
+
+    const currentMnemonic = currentEntry.wallet.mnemonic;
+    const currentWordCount = currentEntry.wallet.wordCount;
+    for (const entry of Object.values(walletCacheRef.current)) {
+      entry?.wallet.wipe();
+    }
+    walletCacheRef.current = {};
+
+    const updatedWallet = createHdWalletFromMnemonic(
+      currentMnemonic,
+      currentWordCount,
+      nextPassphrase,
+    );
+    let initialEntry = ensureBranchDerived(
+      { wallet: updatedWallet, branchCache: {}, bip85Cache: {} },
+      standard,
+      coin,
+      account,
+      change,
+      addressOffset,
+    );
+    if (showBip85Ref.current) {
+      initialEntry = ensureBip85Derived(initialEntry, activeBip85ParamsRef.current);
+    }
+    const nextCache: LanguageWalletCache = {
+      [mnemonicLanguage]: initialEntry,
+    };
+    walletCacheRef.current = nextCache;
+    setWalletCache(nextCache);
   };
 
   const handleToggleCustomMnemonic = () => {
@@ -381,6 +514,7 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
     const activeCoin = coin;
     const activeAccount = account;
     const activeChange = change;
+    const activePassphrase = passphrase;
     // Microtask to allow UI to show calculation state
     setTimeout(() => {
       for (const entry of Object.values(walletCacheRef.current)) {
@@ -388,15 +522,18 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
       }
       walletCacheRef.current = {};
 
-      const newWallet = generateHdWallet(wordCount, activeLanguage);
-      const initialEntry = ensureBranchDerived(
-        { wallet: newWallet, branchCache: {} },
+      const newWallet = generateHdWallet(wordCount, activeLanguage, activePassphrase);
+      let initialEntry = ensureBranchDerived(
+        { wallet: newWallet, branchCache: {}, bip85Cache: {} },
         activeStandard,
         activeCoin,
         activeAccount,
         activeChange,
         0,
       );
+      if (showBip85Ref.current) {
+        initialEntry = ensureBip85Derived(initialEntry, activeBip85ParamsRef.current);
+      }
 
       const nextCache: LanguageWalletCache = {
         [activeLanguage]: initialEntry,
@@ -427,7 +564,7 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
 
     const existingTarget = walletCacheRef.current[nextLanguage];
     if (existingTarget) {
-      const updatedTarget = ensureBranchDerived(
+      let updatedTarget = ensureBranchDerived(
         existingTarget,
         standard,
         coin,
@@ -435,6 +572,9 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
         change,
         addressOffset,
       );
+      if (showBip85Ref.current) {
+        updatedTarget = ensureBip85Derived(updatedTarget, activeBip85ParamsRef.current);
+      }
       if (updatedTarget !== existingTarget) {
         const nextCache: LanguageWalletCache = {
           ...walletCacheRef.current,
@@ -455,15 +595,19 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
       mnemonicLanguage,
       nextLanguage,
       sourceEntry.wallet.wordCount,
+      passphrase,
     );
-    const nextEntry = ensureBranchDerived(
-      { wallet: translatedWallet, branchCache: {} },
+    let nextEntry = ensureBranchDerived(
+      { wallet: translatedWallet, branchCache: {}, bip85Cache: {} },
       standard,
       coin,
       account,
       change,
       addressOffset,
     );
+    if (showBip85Ref.current) {
+      nextEntry = ensureBip85Derived(nextEntry, activeBip85ParamsRef.current);
+    }
     const nextCache: LanguageWalletCache = {
       ...walletCacheRef.current,
       [nextLanguage]: nextEntry,
@@ -504,6 +648,70 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
     };
     walletCacheRef.current = nextCache;
     setWalletCache(nextCache);
+  };
+
+  const updateCurrentBip85Cache = (nextParams: Bip85DerivationParams) => {
+    const currentEntry = walletCacheRef.current[mnemonicLanguage];
+    if (!currentEntry) return;
+
+    const updatedEntry = ensureBip85Derived(currentEntry, nextParams);
+    if (updatedEntry === currentEntry) return;
+
+    const nextCache: LanguageWalletCache = {
+      ...walletCacheRef.current,
+      [mnemonicLanguage]: updatedEntry,
+    };
+    walletCacheRef.current = nextCache;
+    setWalletCache(nextCache);
+  };
+
+  const handleToggleShowBip85 = (nextVisible: boolean) => {
+    setShowBip85(nextVisible);
+    if (nextVisible) {
+      updateCurrentBip85Cache(activeBip85Params);
+    }
+  };
+
+  const handleBip85ApplicationChange = (nextApplication: Bip85Application) => {
+    if (nextApplication === bip85Application) return;
+    setBip85Application(nextApplication);
+    if (showBip85) {
+      updateCurrentBip85Cache({ ...activeBip85Params, application: nextApplication });
+    }
+  };
+
+  const handleBip85LanguageChange = (nextLanguage: MnemonicLanguage) => {
+    if (nextLanguage === bip85Language) return;
+    setBip85Language(nextLanguage);
+    if (showBip85) {
+      updateCurrentBip85Cache({ ...activeBip85Params, language: nextLanguage });
+    }
+  };
+
+  const handleBip85WordCountChange = (nextWordCount: 12 | 24) => {
+    if (nextWordCount === bip85WordCount) return;
+    setBip85WordCount(nextWordCount);
+    if (showBip85) {
+      updateCurrentBip85Cache({ ...activeBip85Params, wordCount: nextWordCount });
+    }
+  };
+
+  const handleBip85ByteLengthChange = (nextByteLength: number) => {
+    const resolved = resolveBip85ByteLength(nextByteLength);
+    if (resolved === bip85ByteLength) return;
+    setBip85ByteLength(resolved);
+    if (showBip85) {
+      updateCurrentBip85Cache({ ...activeBip85Params, byteLength: resolved });
+    }
+  };
+
+  const handleBip85IndexChange = (nextIndex: number) => {
+    const resolved = resolveBip85Index(nextIndex);
+    if (resolved === bip85Index) return;
+    setBip85Index(resolved);
+    if (showBip85) {
+      updateCurrentBip85Cache({ ...activeBip85Params, index: resolved });
+    }
   };
 
   /**
@@ -614,8 +822,34 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
     }
   };
 
+  const activeBip85ChildKey = useMemo(() => {
+    if (!showBip85 || !activeEntry) return '';
+    return activeEntry.bip85Cache[getBip85CacheKey(activeBip85Params)] ?? '';
+  }, [showBip85, activeEntry, activeBip85Params]);
+
   return (
     <main className="flex-1 flex flex-col py-8 sm:py-10 animate-in fade-in duration-200">
+      {isCowRainActive && <CowRain key={cowRainKey} />}
+      {showBip85 && (
+        <Bip85Popup
+          lang={lang}
+          application={bip85Application}
+          mnemonicLanguage={bip85Language}
+          wordCount={bip85WordCount}
+          byteLength={bip85ByteLength}
+          index={bip85Index}
+          childKey={activeBip85ChildKey}
+          hidePrivateInfo={hidePrivateInfo}
+          copiedId={copiedId}
+          onApplicationChange={handleBip85ApplicationChange}
+          onLanguageChange={handleBip85LanguageChange}
+          onWordCountChange={handleBip85WordCountChange}
+          onByteLengthChange={handleBip85ByteLengthChange}
+          onIndexChange={handleBip85IndexChange}
+          onCopy={handleCopy}
+          onClose={() => handleToggleShowBip85(false)}
+        />
+      )}
       {/* Top Navigation */}
       <div className="mb-6 flex items-center justify-between">
         <button
@@ -945,6 +1179,77 @@ export default function Bip39({ lang, onBack, onOpenEntropyVisualizer }: Bip39Pr
             onCustomWordChange={handleCustomWordChange}
             onOpenEntropyVisualizer={handleOpenEntropyVisualizer}
           />
+
+          {/* Optional BIP39 Passphrase Input Box */}
+          <div className="mt-4 pt-4 border-t border-bitpolito/15 dark:border-white/15">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="bip39PassphraseInput"
+                    className="text-xs sm:text-sm font-bold text-bitpolito dark:text-white"
+                  >
+                    {t.passphraseTitle}
+                  </label>
+                  {passphrase !== '' && (
+                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                      {t.passphraseActiveBadge}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-bitpolito/70 dark:text-white/70 mt-0.5">
+                  {t.passphraseDesc}
+                </p>
+              </div>
+
+              {passphrase !== '' && !hidePrivateInfo && (
+                <button
+                  type="button"
+                  onClick={() => handlePassphraseChange('')}
+                  className="self-start sm:self-auto px-2.5 py-1 rounded-xl text-[11px] font-bold border border-bitpolito/30 dark:border-white/30 bg-white dark:bg-white/10 text-bitpolito dark:text-white hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito transition-colors cursor-pointer shrink-0"
+                >
+                  {t.passphraseClear}
+                </button>
+              )}
+            </div>
+
+            <input
+              id="bip39PassphraseInput"
+              type="text"
+              readOnly={hidePrivateInfo}
+              tabIndex={hidePrivateInfo ? -1 : undefined}
+              value={hidePrivateInfo ? (passphrase !== '' ? MASKED_PASSPHRASE : '') : passphrase}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder={t.passphrasePlaceholder}
+              onChange={(e) => {
+                if (hidePrivateInfo) return;
+                handlePassphraseChange(e.target.value);
+              }}
+              className={`w-full px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-bitpolito/25 dark:border-white/25 focus:border-bitpolito dark:focus:border-white font-mono text-xs sm:text-sm font-bold text-bitpolito dark:text-white placeholder:text-bitpolito/35 dark:placeholder:text-white/35 focus:outline-none shadow-2xs transition-colors ${
+                hidePrivateInfo ? 'select-none cursor-default' : ''
+              }`}
+            />
+          </div>
+
+          {/* Show BIP85 Checkbox */}
+          <div className="mt-4 pt-3 border-t border-bitpolito/15 dark:border-white/15 flex items-center">
+            <label
+              htmlFor="showBip85Checkbox"
+              className="inline-flex items-center gap-2 text-xs font-bold text-bitpolito dark:text-white cursor-pointer select-none"
+            >
+              <input
+                id="showBip85Checkbox"
+                type="checkbox"
+                checked={showBip85}
+                onChange={(e) => handleToggleShowBip85(e.target.checked)}
+                className="w-4 h-4 rounded border-bitpolito/40 dark:border-white/40 accent-bitpolito dark:accent-white cursor-pointer"
+              />
+              <span>{t.showBip85Label}</span>
+            </label>
+          </div>
         </div>
 
         {/* Empty state before first generation */}

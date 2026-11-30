@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import bip39 from 'bip39';
+import { HDKey } from '@scure/bip32';
+import { hex } from '@scure/base';
+import * as btc from '@scure/btc-signer';
 import {
+  buildBip85Path,
+  createHdWalletFromMnemonic,
+  deriveBip85ChildKey,
+  deriveBip85EntropyFromPath,
   deriveHdWalletFromMnemonic,
   generateBip44Wallet,
   generateHdWallet,
@@ -298,4 +306,187 @@ test('validate and derive HD wallet from user-supplied 12-word and 24-word mnemo
   const incompleteRes = validateUserMnemonic(['abandon', 'abandon', ''], 'english');
   assert.equal(incompleteRes.valid, false);
   assert.equal(incompleteRes.errorCode, 'word_count');
+});
+
+test('derive distinct seeds and addresses when BIP39 passphrase is provided', () => {
+  // Published BIP39 test vector (do not use with real funds)
+  const mnemonic = 'abandon '.repeat(11) + 'about';
+  const emptyPassWallet = deriveHdWalletFromMnemonic(mnemonic, 'english', '');
+  const trezorPassWallet = deriveHdWalletFromMnemonic(mnemonic, 'english', 'TREZOR');
+  const cowPassWallet = createHdWalletFromMnemonic(mnemonic, 12, 'cow');
+
+  assert.equal(
+    trezorPassWallet.seedHex,
+    'c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04',
+  );
+  assert.equal(cowPassWallet.seedHex, bip39.mnemonicToSeedSync(mnemonic, 'cow').toString('hex'));
+
+  assert.notEqual(trezorPassWallet.seedHex, emptyPassWallet.seedHex);
+  assert.notEqual(cowPassWallet.seedHex, emptyPassWallet.seedHex);
+  assert.notEqual(cowPassWallet.seedHex, trezorPassWallet.seedHex);
+
+  assert.notEqual(
+    cowPassWallet.getAddresses('bip84', 0, 1)[0].address,
+    emptyPassWallet.getAddresses('bip84', 0, 1)[0].address,
+  );
+
+  // Translation and generation also propagate passphrase
+  const translatedItalianWithPass = translateHdWallet(mnemonic, 'english', 'italian', 12, 'cow');
+  const expectedItalianSeed = bip39
+    .mnemonicToSeedSync(translatedItalianWithPass.mnemonic, 'cow')
+    .toString('hex');
+  assert.equal(translatedItalianWithPass.seedHex, expectedItalianSeed);
+
+  const generatedWithPass = generateHdWallet(12, 'english', 'secret-pass');
+  assert.equal(
+    generatedWithPass.seedHex,
+    bip39.mnemonicToSeedSync(generatedWithPass.mnemonic, 'secret-pass').toString('hex'),
+  );
+
+  emptyPassWallet.wipe();
+  trezorPassWallet.wipe();
+  cowPassWallet.wipe();
+  translatedItalianWithPass.wipe();
+  generatedWithPass.wipe();
+});
+
+test('derive BIP85 entropy and child keys for bip39, wif, hex (16..64 bytes), and xprv', () => {
+  // Official BIP85 specification root test vector (do not use with real funds)
+  const bip85TestRoot = HDKey.fromExtendedKey(
+    'xprv9s21ZrQH143K2LBWUUQRFXhucrQqBpKdRRxNVq2zBqsx8HVqFk2uYo8kmbaLLHRdqtQpUm98uKfu3vca1LqdGhUtyoFnCNkfmXRyPXLjbKb',
+  );
+
+  assert.equal(
+    hex.encode(deriveBip85EntropyFromPath(bip85TestRoot, "m/83696968'/0'/0'")),
+    'efecfbccffea313214232d29e71563d941229afb4338c21f9517c41aaa0d16f00b83d2a09ef747e7a64e8e2bd5a14869e693da66ce94ac2da570ab7ee48618f7',
+  );
+  assert.equal(
+    hex.encode(deriveBip85EntropyFromPath(bip85TestRoot, "m/83696968'/0'/1'")),
+    '70c6e3e8ebee8dc4c0dbba66076819bb8c09672527c4277ca8729532ad711872218f826919f6b67218adde99018a6df9095ab2b58d803b5b93ec9802085a690e',
+  );
+
+  // Path formatting checks
+  assert.equal(
+    buildBip85Path({
+      application: 'bip39',
+      language: 'italian',
+      wordCount: 24,
+      byteLength: 32,
+      index: 3,
+    }),
+    "m/83696968'/39'/7'/24'/3'",
+  );
+  assert.equal(
+    buildBip85Path({
+      application: 'wif',
+      language: 'english',
+      wordCount: 12,
+      byteLength: 32,
+      index: 0,
+    }),
+    "m/83696968'/2'/0'",
+  );
+  assert.equal(
+    buildBip85Path({
+      application: 'hex',
+      language: 'english',
+      wordCount: 12,
+      byteLength: 64,
+      index: 0,
+    }),
+    "m/83696968'/128169'/64'/0'",
+  );
+  assert.equal(
+    buildBip85Path({
+      application: 'xprv',
+      language: 'english',
+      wordCount: 12,
+      byteLength: 32,
+      index: 0,
+    }),
+    "m/83696968'/32'/0'",
+  );
+
+  // BIP39 child mnemonics (12 and 24 words)
+  const childMnemonic12 = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'bip39',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 32,
+    index: 0,
+  });
+  assert.equal(childMnemonic12.split(/\s+/).length, 12);
+  assert.equal(validateUserMnemonic(childMnemonic12, 'english').valid, true);
+
+  const childMnemonic24It = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'bip39',
+    language: 'italian',
+    wordCount: 24,
+    byteLength: 32,
+    index: 1,
+  });
+  assert.equal(childMnemonic24It.split(/\s+/).length, 24);
+  assert.equal(validateUserMnemonic(childMnemonic24It, 'italian').valid, true);
+
+  // WIF child key
+  const childWif = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'wif',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 32,
+    index: 0,
+  });
+  assert.ok(childWif.startsWith('K') || childWif.startsWith('L'));
+  assert.equal(btc.WIF(btc.NETWORK).decode(childWif).length, 32);
+
+  // HEX child entropy (16..64 bytes and clamping at BIP85 bounds)
+  const childHex16 = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'hex',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 16,
+    index: 0,
+  });
+  assert.equal(childHex16.length, 32);
+  const clampedLowHex = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'hex',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 8,
+    index: 0,
+  });
+  assert.equal(clampedLowHex, childHex16);
+
+  const childHex64 = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'hex',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 64,
+    index: 0,
+  });
+  assert.equal(childHex64.length, 128);
+  const clampedHighHex = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'hex',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 100,
+    index: 0,
+  });
+  assert.equal(clampedHighHex, childHex64);
+
+  // XPRV child root
+  const childXprv = deriveBip85ChildKey(bip85TestRoot, {
+    application: 'xprv',
+    language: 'english',
+    wordCount: 12,
+    byteLength: 32,
+    index: 0,
+  });
+  assert.ok(childXprv.startsWith('xprv'));
+  const parsedChildRoot = HDKey.fromExtendedKey(childXprv);
+  assert.equal(parsedChildRoot.depth, 0);
+  assert.equal(parsedChildRoot.index, 0);
+
+  parsedChildRoot.wipePrivateData();
+  bip85TestRoot.wipePrivateData();
 });

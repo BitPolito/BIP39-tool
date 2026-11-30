@@ -1,9 +1,12 @@
 import type {
+  Bip85Application,
+  Bip85DerivationParams,
   BipStandard,
   ChangeIndex,
   CoinId,
   MnemonicLanguage,
 } from './interface';
+import { resolveBip85ByteLength, resolveBip85Index } from './derivationLogic';
 import type { BranchKey } from './interfaceUI';
 
 export function getBranchKey(
@@ -13,6 +16,17 @@ export function getBranchKey(
   change: ChangeIndex,
 ): BranchKey {
   return `${standard}:${coin}:${account}:${change}`;
+}
+
+export function getBip85CacheKey(params: Bip85DerivationParams): string {
+  const index = resolveBip85Index(params.index);
+  if (params.application === 'bip39') {
+    return `bip39:${params.language}:${params.wordCount}:${index}`;
+  }
+  if (params.application === 'hex') {
+    return `hex:${resolveBip85ByteLength(params.byteLength)}:${index}`;
+  }
+  return `${params.application}:${index}`;
 }
 
 export const MNEMONIC_LANGUAGE_OPTIONS: { id: MnemonicLanguage; label: string }[] = [
@@ -32,6 +46,13 @@ export const STANDARD_OPTIONS: { id: BipStandard; label: string }[] = [
   { id: 'bip44', label: 'BIP44' },
   { id: 'bip84', label: 'BIP84 (SegWit)' },
   { id: 'bip86', label: 'BIP86 (Taproot)' },
+];
+
+export const BIP85_APPLICATION_OPTIONS: { id: Bip85Application; label: string }[] = [
+  { id: 'bip39', label: 'BIP39' },
+  { id: 'wif', label: 'WIF' },
+  { id: 'hex', label: 'HEX' },
+  { id: 'xprv', label: 'XPRV' },
 ];
 
 export const BIP_SPECS: { label: string; url: string; separatorAfter?: string }[] = [
@@ -58,6 +79,11 @@ export const BIP_SPECS: { label: string; url: string; separatorAfter?: string }[
   {
     label: 'BIP86',
     url: 'https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki',
+    separatorAfter: '•',
+  },
+  {
+    label: 'BIP85',
+    url: 'https://github.com/bitcoin/bips/blob/master/bip-0085.mediawiki',
   },
 ];
 
@@ -82,7 +108,30 @@ export const CONTENT = {
     wipeBtn: 'Pulisci Cache (Wipe)',
     wipedNotice: 'Cache e dati privati azzerati con successo.',
     hidePrivateInfo: 'Nascondi tutte le informazioni private',
-    hidePrivateInfoDesc: 'Nasconde mnemonica, seed e impedisce di espandere i passi da depth 0 a 4.',
+    hidePrivateInfoDesc:
+      'Nasconde mnemonica, passphrase, seed e impedisce di espandere i passi da depth 0 a 4.',
+    passphraseTitle: 'Passphrase BIP39 (opzionale)',
+    passphraseDesc:
+      'Parola o frase segreta opzionale ("25ª parola") usata nella derivazione del seed BIP39. Lasciare vuoto se non necessaria.',
+    passphrasePlaceholder: 'Inserisci la passphrase opzionale...',
+    passphraseClear: 'Svuota',
+    passphraseActiveBadge: 'Attiva',
+    showBip85Label: 'Show BIP85',
+    bip85Title: 'BIP85 Child Entropy',
+    bip85Subtitle: 'Derivazione deterministica di chiavi figlie dalla root BIP32',
+    bip85ApplicationLabel: 'Application',
+    bip85LanguageLabel: 'Language',
+    bip85MnemonicLengthLabel: 'Mnemonic length',
+    bip85ByteLengthLabel: 'Byte length',
+    bip85DecreaseByteLengthAria: 'Diminuisci lunghezza in byte',
+    bip85IncreaseByteLengthAria: 'Aumenta lunghezza in byte',
+    bip85BytesUnit: 'bytes (16–64)',
+    bip85IndexLabel: 'BIP85 index',
+    bip85DecreaseIndexAria: 'Diminuisci indice BIP85',
+    bip85IncreaseIndexAria: 'Aumenta indice BIP85',
+    bip85ChildKeyLabel: 'BIP85 child key',
+    bip85ChildKeyPlaceholder: 'La chiave figlia BIP85 apparirà qui.',
+    bip85ChildKeyHidden: 'Nascosto (Info private nascoste)',
     customMnemonicTitle: 'Inserisci Seed Phrase personalizzata',
     customMnemonicDesc: (count: number, langLabel: string) =>
       `Inserisci ${count} parole del dizionario ${langLabel} nei campi separati (puoi anche incollare l’intera frase nel primo campo).`,
@@ -141,7 +190,30 @@ export const CONTENT = {
     wipeBtn: 'Wipe Cache',
     wipedNotice: 'Cache and private data wiped successfully.',
     hidePrivateInfo: 'Hide all private info',
-    hidePrivateInfoDesc: 'Hides mnemonic, seed, and prevents expanding steps from depth 0 to 4.',
+    hidePrivateInfoDesc:
+      'Hides mnemonic, passphrase, seed, and prevents expanding steps from depth 0 to 4.',
+    passphraseTitle: 'BIP39 Passphrase (optional)',
+    passphraseDesc:
+      'Optional secret word or phrase ("25th word") used in BIP39 seed derivation. Leave empty if not needed.',
+    passphrasePlaceholder: 'Enter optional passphrase...',
+    passphraseClear: 'Clear',
+    passphraseActiveBadge: 'Active',
+    showBip85Label: 'Show BIP85',
+    bip85Title: 'BIP85 Child Entropy',
+    bip85Subtitle: 'Deterministic child key derivation from the BIP32 root key',
+    bip85ApplicationLabel: 'Application',
+    bip85LanguageLabel: 'Language',
+    bip85MnemonicLengthLabel: 'Mnemonic length',
+    bip85ByteLengthLabel: 'Byte length',
+    bip85DecreaseByteLengthAria: 'Decrease byte length',
+    bip85IncreaseByteLengthAria: 'Increase byte length',
+    bip85BytesUnit: 'bytes (16–64)',
+    bip85IndexLabel: 'BIP85 index',
+    bip85DecreaseIndexAria: 'Decrease BIP85 index',
+    bip85IncreaseIndexAria: 'Increase BIP85 index',
+    bip85ChildKeyLabel: 'BIP85 child key',
+    bip85ChildKeyPlaceholder: 'The derived BIP85 child key will appear here.',
+    bip85ChildKeyHidden: 'Hidden (Private info hidden)',
     customMnemonicTitle: 'Enter Custom Seed Phrase',
     customMnemonicDesc: (count: number, langLabel: string) =>
       `Enter ${count} words from the ${langLabel} wordlist in the separate fields (you can also paste the full phrase into the first field).`,

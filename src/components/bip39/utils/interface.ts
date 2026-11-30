@@ -2,6 +2,16 @@ import type { HDKey } from '@scure/bip32';
 
 export type BipStandard = 'bip44' | 'bip84' | 'bip86';
 
+export type Bip85Application = 'bip39' | 'wif' | 'hex' | 'xprv';
+
+export interface Bip85DerivationParams {
+  application: Bip85Application;
+  language: MnemonicLanguage;
+  wordCount: 12 | 24;
+  byteLength: number;
+  index: number;
+}
+
 export type CoinId = 'btc' | 'btc-regtest' | 'ltc';
 
 export type ChangeIndex = 0 | 1;

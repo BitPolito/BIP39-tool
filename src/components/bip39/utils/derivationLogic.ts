@@ -18,7 +18,10 @@ import { wordlist as portugueseWordlist } from '@scure/bip39/wordlists/portugues
 import { HDKey } from '@scure/bip32';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha512 } from '@noble/hashes/sha2.js';
 import type {
+  Bip85DerivationParams,
   BipStandard,
   CoinConfig,
   CoinId,
@@ -288,8 +291,12 @@ function formatIntermediateNode(
  * Each standard/coin/account/change node is derived step-by-step from its parent,
  * cached by versioned path, and tracked for memory wiping.
  */
-function createHdWalletFromMnemonic(mnemonic: string, wordCount: 12 | 24): HdWallet {
-  const seedBytes = mnemonicToSeedSync(mnemonic, '');
+export function createHdWalletFromMnemonic(
+  mnemonic: string,
+  wordCount: 12 | 24,
+  passphrase = '',
+): HdWallet {
+  const seedBytes = mnemonicToSeedSync(mnemonic, passphrase);
   const seedHex = hex.encode(seedBytes);
 
   const defaultVersions = COIN_CONFIG.btc.versionsByStandard.bip44;
@@ -464,10 +471,11 @@ function createHdWalletFromMnemonic(mnemonic: string, wordCount: 12 | 24): HdWal
 export function generateHdWallet(
   wordCount: 12 | 24 = 12,
   language: MnemonicLanguage = 'english',
+  passphrase = '',
 ): HdWallet {
   const strength = wordCount === 24 ? 256 : 128;
   const mnemonic = generateMnemonic(WORDLISTS[language], strength);
-  return createHdWalletFromMnemonic(mnemonic, wordCount);
+  return createHdWalletFromMnemonic(mnemonic, wordCount, passphrase);
 }
 
 /**
@@ -546,12 +554,13 @@ export function validateUserMnemonic(
 export function deriveHdWalletFromMnemonic(
   mnemonic: string,
   language: MnemonicLanguage = 'english',
+  passphrase = '',
 ): HdWallet {
   const validation = validateUserMnemonic(mnemonic, language);
   if (!validation.valid || validation.wordCount === null) {
     throw new Error(`Invalid BIP39 mnemonic (${validation.errorCode ?? 'unknown'})`);
   }
-  return createHdWalletFromMnemonic(validation.normalizedMnemonic, validation.wordCount);
+  return createHdWalletFromMnemonic(validation.normalizedMnemonic, validation.wordCount, passphrase);
 }
 
 /**
@@ -563,11 +572,119 @@ export function translateHdWallet(
   sourceLanguage: MnemonicLanguage,
   targetLanguage: MnemonicLanguage,
   wordCount: 12 | 24,
+  passphrase = '',
 ): HdWallet {
   const entropy = mnemonicToEntropy(sourceMnemonic, WORDLISTS[sourceLanguage]);
   try {
     const targetMnemonic = entropyToMnemonic(entropy, WORDLISTS[targetLanguage]);
-    return createHdWalletFromMnemonic(targetMnemonic, wordCount);
+    return createHdWalletFromMnemonic(targetMnemonic, wordCount, passphrase);
+  } finally {
+    entropy.fill(0);
+  }
+}
+
+export const BIP85_MIN_BYTE_LENGTH = 16;
+export const BIP85_MAX_BYTE_LENGTH = 64;
+
+const BIP85_HMAC_KEY = new TextEncoder().encode('bip-entropy-from-k');
+
+export const BIP85_LANGUAGE_CODES: Record<MnemonicLanguage, number> = {
+  english: 0,
+  japanese: 1,
+  korean: 2,
+  spanish: 3,
+  'simplified-chinese': 4,
+  'traditional-chinese': 5,
+  french: 6,
+  italian: 7,
+  czech: 8,
+  portuguese: 9,
+};
+
+export function resolveBip85ByteLength(byteLength: number): number {
+  if (!Number.isFinite(byteLength)) return 32;
+  return Math.max(BIP85_MIN_BYTE_LENGTH, Math.min(BIP85_MAX_BYTE_LENGTH, Math.floor(byteLength)));
+}
+
+export function resolveBip85Index(index: number): number {
+  if (!Number.isFinite(index)) return 0;
+  return Math.max(0, Math.min(0x7fffffff, Math.floor(index)));
+}
+
+export function buildBip85Path(params: Bip85DerivationParams): string {
+  const index = resolveBip85Index(params.index);
+  if (params.application === 'bip39') {
+    const langCode = BIP85_LANGUAGE_CODES[params.language];
+    return `m/83696968'/39'/${langCode}'/${params.wordCount}'/${index}'`;
+  }
+  if (params.application === 'wif') {
+    return `m/83696968'/2'/${index}'`;
+  }
+  if (params.application === 'hex') {
+    const byteLength = resolveBip85ByteLength(params.byteLength);
+    return `m/83696968'/128169'/${byteLength}'/${index}'`;
+  }
+  return `m/83696968'/32'/${index}'`;
+}
+
+/**
+ * Derives raw 64-byte BIP85 entropy from a BIP32 root node at the given hardened path.
+ */
+export function deriveBip85EntropyFromPath(rootNode: HDKey, path: string): Uint8Array {
+  if (!rootNode.privateKey) {
+    throw new Error('Cannot derive BIP85 entropy without root private key');
+  }
+  const derived = rootNode.derive(path);
+  try {
+    if (!derived.privateKey) {
+      throw new Error('Cannot derive BIP85 entropy without child private key');
+    }
+    return hmac(sha512, BIP85_HMAC_KEY, derived.privateKey);
+  } finally {
+    try {
+      derived.wipePrivateData();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Derives a BIP85 child key (BIP39 mnemonic, compressed WIF, HEX entropy, or BIP32 xprv)
+ * from the active BIP32 root node.
+ */
+export function deriveBip85ChildKey(rootNode: HDKey, params: Bip85DerivationParams): string {
+  const path = buildBip85Path(params);
+  const entropy = deriveBip85EntropyFromPath(rootNode, path);
+
+  try {
+    if (params.application === 'bip39') {
+      const byteCount = params.wordCount === 24 ? 32 : 16;
+      return entropyToMnemonic(entropy.subarray(0, byteCount), WORDLISTS[params.language]);
+    }
+
+    if (params.application === 'wif') {
+      return btc.WIF(btc.NETWORK).encode(entropy.subarray(0, 32));
+    }
+
+    if (params.application === 'hex') {
+      const byteLength = resolveBip85ByteLength(params.byteLength);
+      return hex.encode(entropy.subarray(0, byteLength));
+    }
+
+    const childRoot = new HDKey({
+      versions: COIN_CONFIG.btc.versionsByStandard.bip44,
+      depth: 0,
+      index: 0,
+      parentFingerprint: 0,
+      chainCode: entropy.subarray(0, 32),
+      privateKey: entropy.subarray(32, 64),
+    });
+    try {
+      return childRoot.privateExtendedKey;
+    } finally {
+      childRoot.wipePrivateData();
+    }
   } finally {
     entropy.fill(0);
   }
@@ -579,9 +696,10 @@ export function translateHdWallet(
 export function generateBip44Wallet(
   wordCount: 12 | 24 = 12,
   params?: DerivationParams,
+  passphrase = '',
 ): Bip44Wallet {
   const resolved = resolveDerivationParams(params);
-  const wallet = generateHdWallet(wordCount);
+  const wallet = generateHdWallet(wordCount, 'english', passphrase);
   const intermediateNodes = wallet.getIntermediateNodes('bip44', resolved);
   const changePath = buildDerivationPaths('bip44', resolved).change;
   const changeNode = wallet.rootNode.derive(changePath);
