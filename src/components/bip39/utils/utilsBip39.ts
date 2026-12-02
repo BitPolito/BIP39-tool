@@ -112,7 +112,7 @@ export const CONTENT = {
       'Nasconde mnemonica, passphrase, seed e impedisce di espandere i passi da depth 0 a 4.',
     passphraseTitle: 'Passphrase BIP39 (opzionale)',
     passphraseDesc:
-      'Parola o frase segreta opzionale ("25ª parola") usata nella derivazione del seed BIP39. Lasciare vuoto se non necessaria.',
+      'Parola o frase segreta opzionale usata nella derivazione del seed BIP39. Lasciare vuoto se non necessaria.',
     passphrasePlaceholder: 'Inserisci la passphrase opzionale...',
     passphraseClear: 'Svuota',
     passphraseActiveBadge: 'Attiva',
@@ -194,7 +194,7 @@ export const CONTENT = {
       'Hides mnemonic, passphrase, seed, and prevents expanding steps from depth 0 to 4.',
     passphraseTitle: 'BIP39 Passphrase (optional)',
     passphraseDesc:
-      'Optional secret word or phrase ("25th word") used in BIP39 seed derivation. Leave empty if not needed.',
+      'Optional secret word or phrase used in BIP39 seed derivation. Leave empty if not needed.',
     passphrasePlaceholder: 'Enter optional passphrase...',
     passphraseClear: 'Clear',
     passphraseActiveBadge: 'Active',
