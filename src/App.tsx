@@ -118,7 +118,7 @@ const CONTENT = {
   it: {
     siteTitle: 'BIP39 tool',
     entropyVisualizer: 'visualizzatore di entropia',
-    ianColemanTool: 'strumento ian coleman',
+    ianColemanTool: 'BIP39 tool',
     entropySubtitle: "Generatore ed esploratore dell'entropia BIP39",
     ianColemanSubtitle: 'Conversione mnemonica e derivazione chiavi',
     darkModeAria: 'Attiva modalità scura (blu e bianco)',
@@ -127,7 +127,7 @@ const CONTENT = {
     modalEntropyTitle: 'Visualizzatore di Entropia',
     modalEntropyDesc:
       "Modulo interattivo per comprendere e visualizzare l'entropia BIP39 attraverso lanci di monete, tiri di dadi e dati crittografici pseudocasuali.",
-    modalIanColemanTitle: 'Strumento Ian Coleman',
+    modalIanColemanTitle: 'BIP39 tool',
     modalIanColemanDesc:
       'Strumento standalone completo per la generazione di frasi seed BIP39 e il calcolo dei percorsi di derivazione per chiavi private e indirizzi.',
     statusNotice: 'Modulo in fase di sviluppo',
@@ -144,7 +144,7 @@ const CONTENT = {
   en: {
     siteTitle: 'BIP39 tool',
     entropyVisualizer: 'entropy visualizer',
-    ianColemanTool: 'ian coleman tool',
+    ianColemanTool: 'BIP39 tool',
     entropySubtitle: 'BIP39 entropy generator and visualizer',
     ianColemanSubtitle: 'BIP39 mnemonic and key derivation tool',
     darkModeAria: 'Switch to dark mode (blue & white)',
@@ -153,7 +153,7 @@ const CONTENT = {
     modalEntropyTitle: 'Entropy Visualizer',
     modalEntropyDesc:
       'Interactive module to visualize and generate BIP39 entropy using coin flips, dice rolls, and cryptographic pseudorandom data.',
-    modalIanColemanTitle: 'Ian Coleman Tool',
+    modalIanColemanTitle: 'BIP39 tool',
     modalIanColemanDesc:
       'Comprehensive standalone tool for BIP39 mnemonic seed generation, derivation paths, and address calculation.',
     statusNotice: 'Module under development',
@@ -442,7 +442,7 @@ function App() {
                 </div>
               </button>
 
-              {/* Ian Coleman Tool */}
+              {/* BIP39 tool */}
               <button
                 type="button"
                 className="group flex-1 w-full sm:w-auto flex items-center justify-center gap-4 sm:gap-5 p-6 sm:p-7 min-h-[96px] sm:min-h-[104px] rounded-2xl bg-white border-2 border-bitpolito shadow-lg hover:bg-bitpolito hover:border-bitpolito hover:-translate-y-1 hover:shadow-xl dark:bg-white/10 dark:border-white dark:hover:bg-white dark:hover:border-white transition-all duration-250 cursor-pointer"
@@ -459,7 +459,7 @@ function App() {
                   />
                 </div>
                 <div className="flex flex-col text-left">
-                  <span className="text-xl sm:text-2xl font-extrabold lowercase text-bitpolito group-hover:text-white dark:text-white dark:group-hover:text-bitpolito transition-colors duration-250 leading-tight">
+                  <span className="text-xl sm:text-2xl font-extrabold text-bitpolito group-hover:text-white dark:text-white dark:group-hover:text-bitpolito transition-colors duration-250 leading-tight">
                     {t.ianColemanTool}
                   </span>
                   <span className="text-xs sm:text-sm font-medium mt-1 text-bitpolito/70 group-hover:text-white/90 dark:text-white/80 dark:group-hover:text-bitpolito/80 transition-colors duration-250">
