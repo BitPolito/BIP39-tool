@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Language } from '../../App';
 import { vonNeumannExtractor } from '../../utils/entropyUtils';
 
@@ -12,16 +12,16 @@ const CONTENT = {
   it: {
     title: '1. Monete (Lanci di Moneta)',
     desc: 'Annota i risultati del lancio di una moneta fisica. Ogni lancio indipendente fornisce 1 bit di entropia.',
-    rawInputLabel: 'Inserisci i risultati dei lanci (H = Testa / 0, T = Croce / 1):',
-    inputPlaceholder: 'Es.: HHTTHTHT o 0110101...',
-    btnQuickH: '+ Testa (H)',
-    btnQuickT: '+ Croce (T)',
+    rawInputLabel: 'Inserisci i risultati dei lanci (T = Testa / 0, C = Croce / 1):',
+    inputPlaceholder: 'Es.: TTCCCTCT o 0110101...',
+    btnQuickHeads: '+ Testa (T)',
+    btnQuickTails: '+ Croce (C)',
     btnClear: 'Cancella',
     btnUndo: 'Annulla',
     btnSample: 'Carica Esempio',
     vonNeumannTitle: 'Estrattore di Von Neumann (Rimozione bias)',
     vonNeumannDesc:
-      'Se la moneta presenta un bias fisico (es. 55% Testa), l’algoritmo di John von Neumann esamina coppie consecutive: HT genera 0, TH genera 1, mentre HH e TT vengono scartate. La sequenza risultante è matematicamente priva di bias.',
+      'Se la moneta presenta un bias fisico (es. 55% Testa), l’algoritmo di John von Neumann esamina coppie consecutive: TC genera 0, CT genera 1, mentre TT e CC vengono scartate. La sequenza risultante è matematicamente priva di bias.',
     useVonNeumann: 'Abilita Estrattore di Von Neumann',
     debiasingBadge: 'Rimozione bias',
     statsRaw: 'Lanci inseriti',
@@ -33,6 +33,7 @@ const CONTENT = {
     moreNeeded: 'bit mancanti',
     headsSymbol: 'T',
     tailsSymbol: 'C',
+    sampleFlips: 'TCCTTCCTTCTCTCCTTTCCCTCTCCCTTCTCTTCCTTCCTTCTCTCCTTTCCCTCTCCCTTCTC',
     biasAdviceTitle: 'Rilevamento e prevenzione del bias:',
     biasAdviceText:
       'Non iniziare a lanciare sempre dallo stesso lato. Fai ruotare energicamente la moneta e lasciala rimbalzare liberamente sul tavolo, oppure alterna la faccia iniziale tra un lancio e l’altro.',
@@ -45,8 +46,8 @@ const CONTENT = {
     desc: 'Write down the results of flipping a physical coin. Each independent flip provides 1 bit of entropy.',
     rawInputLabel: 'Write down your coin flip results (H = Heads / 0, T = Tails / 1):',
     inputPlaceholder: 'E.g.: HHTTHTHT or 0110101...',
-    btnQuickH: '+ Heads (H)',
-    btnQuickT: '+ Tails (T)',
+    btnQuickHeads: '+ Heads (H)',
+    btnQuickTails: '+ Tails (T)',
     btnClear: 'Clear',
     btnUndo: 'Undo',
     btnSample: 'Load Sample',
@@ -64,6 +65,7 @@ const CONTENT = {
     moreNeeded: 'more bits needed',
     headsSymbol: 'H',
     tailsSymbol: 'T',
+    sampleFlips: 'HTTHHTHHTTHTHTHHHTTTHTHHTTTHHTHTHTTHHTTHHTTHTHTHHHTTTHTHHTTTHHTHT',
     biasAdviceTitle: 'Detecting and preventing bias:',
     biasAdviceText:
       'Do not always start flipping from the same side. Spin the coin vigorously and let it bounce freely on a table, or alternate starting faces between flips.',
@@ -73,6 +75,31 @@ const CONTENT = {
   },
 };
 
+function cleanInputToBinary(str: string, language: Language): string {
+  const { headsSymbol, tailsSymbol } = CONTENT[language];
+  const upper = str.toUpperCase();
+  let bin = '';
+  for (const ch of upper) {
+    if (ch === headsSymbol || ch === '0') bin += '0';
+    else if (ch === tailsSymbol || ch === '1') bin += '1';
+  }
+  return bin;
+}
+
+function convertFlipSymbols(str: string, fromLang: Language, toLang: Language): string {
+  if (fromLang === toLang || !str) return str;
+  const from = CONTENT[fromLang];
+  const to = CONTENT[toLang];
+  let converted = '';
+  for (const ch of str) {
+    const upper = ch.toUpperCase();
+    if (upper === from.headsSymbol) converted += to.headsSymbol;
+    else if (upper === from.tailsSymbol) converted += to.tailsSymbol;
+    else converted += ch;
+  }
+  return converted;
+}
+
 export default function EntropyCoins({
   lang = 'en',
   targetBits,
@@ -80,29 +107,36 @@ export default function EntropyCoins({
 }: EntropyCoinsProps) {
   const t = CONTENT[lang];
   const [rawFlips, setRawFlips] = useState<string>('');
+  const [inputLang, setInputLang] = useState<Language>(lang);
   const [useVonNeumann, setUseVonNeumann] = useState<boolean>(false);
+  const prevEffectLangRef = useRef<Language>(lang);
 
-  const cleanInputToBinary = (str: string): string => {
-    const upper = str.toUpperCase();
-    let bin = '';
-    for (const ch of upper) {
-      if (ch === 'H' || ch === '0') bin += '0';
-      else if (ch === 'T' || ch === '1' || ch === 'C') bin += '1';
-    }
-    return bin;
-  };
+  if (inputLang !== lang) {
+    setRawFlips(convertFlipSymbols(rawFlips, inputLang, lang));
+    setInputLang(lang);
+  }
 
-  const rawBits = cleanInputToBinary(rawFlips);
+  const rawBits = cleanInputToBinary(rawFlips, lang);
   const vnResult = vonNeumannExtractor(rawBits);
   const activeBits = useVonNeumann ? vnResult.extracted : rawBits;
 
+  useEffect(() => {
+    if (prevEffectLangRef.current === lang) return;
+    prevEffectLangRef.current = lang;
+    if (!rawFlips) return;
+    const info = useVonNeumann
+      ? t.sourceInfoDebiased(rawBits.length, activeBits.length)
+      : t.sourceInfo(rawBits.length, activeBits.length);
+    onBitsGenerated(activeBits, info);
+  }, [lang, rawFlips, useVonNeumann, t, rawBits.length, activeBits, onBitsGenerated]);
+
   const handleUpdate = (newRaw: string, vnActive: boolean) => {
     setRawFlips(newRaw);
-    const bits = cleanInputToBinary(newRaw);
+    const bits = cleanInputToBinary(newRaw, lang);
     const finalBits = vnActive ? vonNeumannExtractor(bits).extracted : bits;
     const info = vnActive
-      ? t.sourceInfoDebiased(newRaw.length, finalBits.length)
-      : t.sourceInfo(newRaw.length, finalBits.length);
+      ? t.sourceInfoDebiased(bits.length, finalBits.length)
+      : t.sourceInfo(bits.length, finalBits.length);
     onBitsGenerated(finalBits, info);
   };
 
@@ -115,7 +149,7 @@ export default function EntropyCoins({
     handleUpdate(rawFlips, checked);
   };
 
-  const addQuickChar = (char: 'H' | 'T') => {
+  const addQuickChar = (char: string) => {
     handleUpdate(rawFlips + char, useVonNeumann);
   };
 
@@ -130,8 +164,7 @@ export default function EntropyCoins({
   };
 
   const handleLoadSample = () => {
-    const sample = 'HTTHHTHHTTHTHTHHHTTTHTHHTTTHHTHTHTTHHTTHHTTHTHTHHHTTTHTHHTTTHHTHT';
-    handleUpdate(sample, useVonNeumann);
+    handleUpdate(t.sampleFlips, useVonNeumann);
   };
 
   const progressPercent = Math.min(100, (activeBits.length / targetBits) * 100);
@@ -179,17 +212,17 @@ export default function EntropyCoins({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => addQuickChar('H')}
+              onClick={() => addQuickChar(t.headsSymbol)}
               className="text-xs font-bold px-2.5 py-1 rounded-lg border border-bitpolito/30 dark:border-white/30 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito cursor-pointer transition-colors"
             >
-              {t.btnQuickH}
+              {t.btnQuickHeads}
             </button>
             <button
               type="button"
-              onClick={() => addQuickChar('T')}
+              onClick={() => addQuickChar(t.tailsSymbol)}
               className="text-xs font-bold px-2.5 py-1 rounded-lg border border-bitpolito/30 dark:border-white/30 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito cursor-pointer transition-colors"
             >
-              {t.btnQuickT}
+              {t.btnQuickTails}
             </button>
             <button
               type="button"
@@ -227,7 +260,7 @@ export default function EntropyCoins({
 
         <div className="flex items-center justify-between text-xs text-bitpolito/70 dark:text-white/70 mt-1">
           <span>
-            {t.statsRaw}: <b className="font-mono text-bitpolito dark:text-white">{rawFlips.length}</b> ({headsCount}{t.headsSymbol} / {tailsCount}{t.tailsSymbol})
+            {t.statsRaw}: <b className="font-mono text-bitpolito dark:text-white">{rawBits.length}</b> ({headsCount}{t.headsSymbol} / {tailsCount}{t.tailsSymbol})
           </span>
           <span>
             {activeBits.length >= targetBits
@@ -262,7 +295,7 @@ export default function EntropyCoins({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-amber-500/20 text-xs">
             <div className="p-2 rounded-lg bg-white/50 dark:bg-black/20">
               <span className="text-bitpolito/70 dark:text-white/70 block">{t.statsRaw}:</span>
-              <span className="font-mono font-bold text-sm">{rawFlips.length}</span>
+              <span className="font-mono font-bold text-sm">{rawBits.length}</span>
             </div>
             <div className="p-2 rounded-lg bg-white/50 dark:bg-black/20">
               <span className="text-bitpolito/70 dark:text-white/70 block">{t.bitsKept}:</span>
