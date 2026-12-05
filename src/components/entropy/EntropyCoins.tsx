@@ -92,10 +92,14 @@ function convertFlipSymbols(str: string, fromLang: Language, toLang: Language): 
   const to = CONTENT[toLang];
   let converted = '';
   for (const ch of str) {
+    if (/\s/.test(ch) || ch === '0' || ch === '1') {
+      converted += ch;
+      continue;
+    }
     const upper = ch.toUpperCase();
     if (upper === from.headsSymbol) converted += to.headsSymbol;
     else if (upper === from.tailsSymbol) converted += to.tailsSymbol;
-    else converted += ch;
+    else return '';
   }
   return converted;
 }
@@ -110,6 +114,7 @@ export default function EntropyCoins({
   const [inputLang, setInputLang] = useState<Language>(lang);
   const [useVonNeumann, setUseVonNeumann] = useState<boolean>(false);
   const prevEffectLangRef = useRef<Language>(lang);
+  const prevEffectRawFlipsRef = useRef<string>(rawFlips);
 
   if (inputLang !== lang) {
     setRawFlips(convertFlipSymbols(rawFlips, inputLang, lang));
@@ -121,9 +126,14 @@ export default function EntropyCoins({
   const activeBits = useVonNeumann ? vnResult.extracted : rawBits;
 
   useEffect(() => {
-    if (prevEffectLangRef.current === lang) return;
+    const langChanged = prevEffectLangRef.current !== lang;
+    const prevRaw = prevEffectRawFlipsRef.current;
     prevEffectLangRef.current = lang;
-    if (!rawFlips) return;
+    prevEffectRawFlipsRef.current = rawFlips;
+
+    if (!langChanged) return;
+    if (!rawFlips && !prevRaw) return;
+
     const info = useVonNeumann
       ? t.sourceInfoDebiased(rawBits.length, activeBits.length)
       : t.sourceInfo(rawBits.length, activeBits.length);
