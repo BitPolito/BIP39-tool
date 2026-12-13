@@ -1,6 +1,12 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Language } from '../../App';
-import { extractEntropyFromDice, type DiceExtractionMethod } from '../../utils/entropyUtils';
+import {
+  extractEntropyFromDice,
+  generateSampleDiceRolls,
+  type DiceExtractionMethod,
+} from '../../utils/entropyUtils';
+import { useEditHistory } from '../../utils/useEditHistory';
+import BitBalanceBar from './BitBalanceBar';
 
 interface EntropyDiceProps {
   lang?: Language;
@@ -36,9 +42,14 @@ const CONTENT = {
     statsRawEntropy: 'Entropia fisica stimata',
     discardedRolls: 'Lanci scartati (5 e 6)',
     hashPreview: 'Hash SHA-256 dei lanci:',
+    sha256ThresholdNotice: (rollsNeeded: number, bits: number) =>
+      `Servono almeno ${rollsNeeded} lanci (~${bits} bit di entropia fisica) prima che SHA-256 sblocchi i bit di entropia e la frase seed.`,
     statusLabel: 'Stato:',
     statusTargetReached: 'Target raggiunto',
     statusCollecting: 'Raccolta lanci',
+    sampleWarningTitle: 'Avviso Dati di Esempio — Non Usare per Fondi Reali:',
+    sampleWarningText:
+      'Questi lanci sono stati generati nel browser con crypto.getRandomValues() solo a scopo di test e dimostrazione. Per portafogli reali, cancella questo campo e lancia dadi fisici offline.',
     biasAdviceTitle: 'Rilevamento del bias dei dadi:',
     biasAdviceText:
       'I normali dadi da gioco con puntini incisi possono presentare un bias fisico (la faccia 6 è più leggera della faccia 1). Usa dadi di precisione da casinò o registra almeno 50-100 lanci combinati con SHA-256.',
@@ -72,9 +83,14 @@ const CONTENT = {
     statsRawEntropy: 'Estimated physical entropy',
     discardedRolls: 'Discarded rolls (5 & 6)',
     hashPreview: 'SHA-256 hash of rolls:',
+    sha256ThresholdNotice: (rollsNeeded: number, bits: number) =>
+      `Collect at least ${rollsNeeded} rolls (${bits} bits of physical entropy) before SHA-256 unlocks the entropy stream and seed phrase.`,
     statusLabel: 'Status:',
     statusTargetReached: 'Target reached',
     statusCollecting: 'Collecting rolls',
+    sampleWarningTitle: 'Sample Data Warning — Do Not Use for Real Funds:',
+    sampleWarningText:
+      'These rolls were generated in-browser via crypto.getRandomValues() for testing and demonstration only. For real funds, clear this input and roll physical dice offline.',
     biasAdviceTitle: 'Detecting dice bias:',
     biasAdviceText:
       'Standard hobby dice with drilled pips can have physical bias (face 6 is lighter than face 1). Use precision casino dice or record at least 50-100 rolls combined with SHA-256.',
@@ -92,53 +108,133 @@ const QUICK_DICE = [
   { val: '6', symbol: '⚅' },
 ];
 
+interface DiceSnapshot {
+  rawRolls: string;
+  usedSample: boolean;
+}
+
+const isSameDiceSnapshot = (a: DiceSnapshot, b: DiceSnapshot) =>
+  a.rawRolls === b.rawRolls && a.usedSample === b.usedSample;
+
 export default function EntropyDice({
   lang = 'en',
   targetBits,
   onBitsGenerated,
 }: EntropyDiceProps) {
   const t = CONTENT[lang];
-  const [rawRolls, setRawRolls] = useState<string>('');
+  const {
+    current: diceState,
+    canUndo,
+    push: pushHistory,
+    undo: undoHistory,
+  } = useEditHistory<DiceSnapshot>({ rawRolls: '', usedSample: false }, isSameDiceSnapshot);
+  const { rawRolls, usedSample } = diceState;
   const [method, setMethod] = useState<DiceExtractionMethod>('sha256');
 
   const extraction = extractEntropyFromDice(rawRolls, method, targetBits);
+  const prevTargetBitsRef = useRef<number>(targetBits);
 
-  const handleUpdate = (rolls: string, selectedMethod: DiceExtractionMethod) => {
-    setRawRolls(rolls);
+  useEffect(() => {
+    if (prevTargetBitsRef.current === targetBits) return;
+    prevTargetBitsRef.current = targetBits;
+    if (!rawRolls) return;
+    const info = t.sourceInfo(method.toUpperCase(), extraction.rollCount, extraction.bits.length);
+    onBitsGenerated(extraction.bits, info);
+  }, [targetBits, rawRolls, method, extraction.rollCount, extraction.bits, t, onBitsGenerated]);
+
+  const syncParent = (rolls: string, selectedMethod: DiceExtractionMethod) => {
     const result = extractEntropyFromDice(rolls, selectedMethod, targetBits);
     const info = t.sourceInfo(selectedMethod.toUpperCase(), result.rollCount, result.bits.length);
     onBitsGenerated(result.bits, info);
   };
 
+  const commitRolls = (rolls: string, nextUsedSample: boolean) => {
+    pushHistory({ rawRolls: rolls, usedSample: rolls ? nextUsedSample : false });
+    syncParent(rolls, method);
+  };
+
+  const requiredShaRolls = Math.ceil(targetBits / Math.log2(6));
+  const progressBits =
+    method === 'sha256'
+      ? Math.min(targetBits, Math.floor(extraction.estimatedRawEntropy))
+      : extraction.bits.length;
+  const progressPercent = Math.min(
+    100,
+    ((method === 'sha256' ? extraction.estimatedRawEntropy : extraction.bits.length) /
+      targetBits) *
+      100
+  );
+  const isTargetReached = extraction.bits.length >= targetBits;
+
+  const trimRollsToTarget = (rolls: string): string => {
+    if (method === 'sha256') return rolls.slice(0, requiredShaRolls);
+    if (method === 'modulo2') return rolls.slice(0, targetBits);
+    let keptBits = 0;
+    let endIdx = 0;
+    for (let i = 0; i < rolls.length; i++) {
+      endIdx = i + 1;
+      if (rolls[i] >= '1' && rolls[i] <= '4') {
+        keptBits += 2;
+        if (keptBits >= targetBits) break;
+      }
+    }
+    return rolls.slice(0, endIdx);
+  };
+
   const addRoll = (val: string) => {
-    handleUpdate(rawRolls + val, method);
+    if (isTargetReached) return;
+    commitRolls(rawRolls + val, usedSample);
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    handleUpdate(e.target.value.replace(/[^1-6]/g, ''), method);
+    const cleaned = e.target.value.replace(/[^1-6]/g, '');
+    if (isTargetReached && cleaned.length > rawRolls.length) return;
+    const next = trimRollsToTarget(cleaned);
+    commitRolls(next, usedSample);
   };
 
   const handleMethodChange = (newMethod: DiceExtractionMethod) => {
     setMethod(newMethod);
-    handleUpdate(rawRolls, newMethod);
+    syncParent(rawRolls, newMethod);
   };
 
   const handleUndo = () => {
-    if (rawRolls.length > 0) {
-      handleUpdate(rawRolls.slice(0, -1), method);
+    const prev = undoHistory();
+    if (prev !== null) {
+      syncParent(prev.rawRolls, method);
     }
   };
 
   const handleClear = () => {
-    handleUpdate('', method);
+    commitRolls('', false);
   };
 
   const handleLoadSample = () => {
-    const sample = '36215462143561234512436521436512345612345612345612';
-    handleUpdate(sample, method);
+    if (isTargetReached) return;
+    let batch = '';
+    if (method === 'sha256') {
+      const remaining = requiredShaRolls - extraction.rollCount;
+      batch = generateSampleDiceRolls(remaining);
+    } else if (method === 'modulo2') {
+      const remaining = targetBits - extraction.rollCount;
+      batch = generateSampleDiceRolls(remaining);
+    } else {
+      let keptBits = extraction.bits.length;
+      let guard = 0;
+      while (keptBits < targetBits && guard < 100) {
+        guard++;
+        const chunk = generateSampleDiceRolls(64);
+        for (const r of chunk) {
+          batch += r;
+          if (r >= '1' && r <= '4') {
+            keptBits += 2;
+            if (keptBits >= targetBits) break;
+          }
+        }
+      }
+    }
+    commitRolls(rawRolls + batch, true);
   };
-
-  const progressPercent = Math.min(100, (extraction.bits.length / targetBits) * 100);
 
   return (
     <div className="space-y-5">
@@ -157,13 +253,13 @@ export default function EntropyDice({
           <div className="text-xs font-semibold text-bitpolito/70 dark:text-white/70">
             {t.statsBits}:{' '}
             <span className="text-sm font-bold text-bitpolito dark:text-white font-mono">
-              {extraction.bits.length} / {targetBits}
+              {progressBits} / {targetBits}
             </span>
           </div>
           <div className="w-32 h-2 bg-bitpolito/20 dark:bg-white/20 rounded-full mt-1.5 overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
-                extraction.bits.length >= targetBits ? 'bg-emerald-500' : 'bg-bitpolito dark:bg-white'
+                isTargetReached ? 'bg-emerald-500' : 'bg-bitpolito dark:bg-white'
               }`}
               style={{ width: `${progressPercent}%` }}
             />
@@ -188,9 +284,15 @@ export default function EntropyDice({
             }`}
           >
             <div>
-              <div className="font-bold text-xs sm:text-sm flex items-center justify-between">
+              <div className="font-bold text-xs sm:text-sm flex items-center justify-between gap-2">
                 <span>{t.methodSha256Title}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-900 dark:text-amber-200">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                    method === 'sha256'
+                      ? 'bg-amber-300 text-amber-950 dark:bg-amber-100 dark:text-amber-950'
+                      : 'bg-amber-500/20 text-amber-900 dark:bg-amber-400/25 dark:text-amber-200'
+                  }`}
+                >
                   {t.methodStandardBadge}
                 </span>
               </div>
@@ -261,29 +363,15 @@ export default function EntropyDice({
 
       {/* Main Textarea for writing down dice rolls */}
       <div>
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <label className="text-xs font-bold uppercase tracking-wider text-bitpolito dark:text-white">
             {t.rawInputLabel}
           </label>
           <div className="flex items-center gap-2">
-            {/* Quick click digits for convenience */}
-            <div className="hidden sm:flex items-center gap-1 mr-2">
-              {QUICK_DICE.map((d) => (
-                <button
-                  key={d.val}
-                  type="button"
-                  onClick={() => addRoll(d.val)}
-                  className="w-7 h-7 text-xs font-mono font-bold rounded border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito cursor-pointer transition-colors"
-                >
-                  {d.val}
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={handleUndo}
-              disabled={rawRolls.length === 0}
+              disabled={!canUndo}
               className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
             >
               {t.btnUndo}
@@ -299,7 +387,8 @@ export default function EntropyDice({
             <button
               type="button"
               onClick={handleLoadSample}
-              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 cursor-pointer"
+              disabled={isTargetReached}
+              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
               {t.btnSample}
             </button>
@@ -313,6 +402,23 @@ export default function EntropyDice({
           placeholder={t.inputPlaceholder}
           className="w-full font-mono text-sm p-3.5 rounded-xl bg-white dark:bg-white/5 border-2 border-bitpolito/30 dark:border-white/30 focus:border-bitpolito dark:focus:border-white focus:outline-none transition-colors duration-150 text-bitpolito dark:text-white break-all tracking-wider resize-y"
         />
+
+        {/* Quick-tap dice buttons (visible on all screen sizes) */}
+        <div className="flex flex-wrap gap-1.5 pt-2">
+          {QUICK_DICE.map((d) => (
+            <button
+              key={d.val}
+              type="button"
+              onClick={() => addRoll(d.val)}
+              disabled={isTargetReached}
+              aria-label={`Roll ${d.val}`}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-mono font-bold text-xs bg-bitpolito/5 dark:bg-white/10 border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <span className="text-sm leading-none">{d.symbol}</span>
+              <span>{d.val}</span>
+            </button>
+          ))}
+        </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-xs">
           <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
@@ -328,7 +434,7 @@ export default function EntropyDice({
           <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
             <span className="text-bitpolito/70 dark:text-white/70 block">{t.statsBits}:</span>
             <span className="font-mono font-bold text-sm text-emerald-600 dark:text-emerald-400">
-              {extraction.bits.length} / {targetBits}
+              {progressBits} / {targetBits}
             </span>
           </div>
           {method === 'rejection' ? (
@@ -342,11 +448,17 @@ export default function EntropyDice({
             <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
               <span className="text-bitpolito/70 dark:text-white/70 block">{t.statusLabel}</span>
               <span className="font-mono font-bold text-sm">
-                {extraction.bits.length >= targetBits ? t.statusTargetReached : t.statusCollecting}
+                {isTargetReached ? t.statusTargetReached : t.statusCollecting}
               </span>
             </div>
           )}
         </div>
+
+        {method === 'sha256' && extraction.rollCount > 0 && !isTargetReached && (
+          <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
+            ⏳ {t.sha256ThresholdNotice(requiredShaRolls, targetBits)}
+          </div>
+        )}
 
         {method === 'sha256' && extraction.sha256Hex && (
           <div className="mt-3 p-3 rounded-xl bg-bitpolito/5 dark:bg-white/5 border border-bitpolito/15 dark:border-white/15 text-xs">
@@ -359,6 +471,23 @@ export default function EntropyDice({
           </div>
         )}
       </div>
+
+      {/* Safety warning when sample RNG data is loaded */}
+      {usedSample && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-500/15 border-2 border-red-500/40 text-red-900 dark:text-red-200 text-xs flex items-start gap-2.5"
+        >
+          <span className="text-base shrink-0">⚠️</span>
+          <div>
+            <span className="font-bold">{t.sampleWarningTitle} </span>
+            <span>{t.sampleWarningText}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Resulting Bit Balance */}
+      <BitBalanceBar bits={extraction.bits} lang={lang} />
 
       {/* Bias Advice */}
       <div className="flex items-start gap-3 p-3.5 rounded-xl bg-bitpolito/5 dark:bg-white/5 border border-bitpolito/20 dark:border-white/20 text-xs">
