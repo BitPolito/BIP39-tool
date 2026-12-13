@@ -91,7 +91,7 @@ export const CONTENT = {
   it: {
     back: 'Torna alla home',
     close: 'Chiudi',
-    title: 'Strumento Ian Coleman',
+    title: 'BIP39 tool',
     subtitle: 'BIP39 Seed e Derivazione Albero BIP44 / BIP84 / BIP86',
     desc: 'Strumento didattico e standalone per la generazione di frasi seed BIP39, il calcolo della root BIP32 e la visualizzazione ad albero gerarchico deterministico (BIP44 Legacy / BIP84 SegWit / BIP86 Taproot).',
     bipLinkTitle: (label: string) => `Specifica ${label} su GitHub`,
@@ -173,7 +173,7 @@ export const CONTENT = {
   en: {
     back: 'Back to home',
     close: 'Close',
-    title: 'Ian Coleman Tool',
+    title: 'BIP39 tool',
     subtitle: 'BIP39 Seed and BIP44 / BIP84 / BIP86 Tree Derivation',
     desc: 'Educational and standalone tool for BIP39 mnemonic generation, BIP32 root key calculation, and hierarchical deterministic tree visualization per BIP44 (Legacy), BIP84 (Native SegWit), and BIP86 (Taproot).',
     bipLinkTitle: (label: string) => `${label} specification on GitHub`,
