@@ -1,6 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Language } from '../../App';
-import { extractEntropyFromJar, type JarType } from '../../utils/entropyUtils';
+import {
+  extractEntropyFromJar,
+  generateSampleJarTokens,
+  type JarType,
+} from '../../utils/entropyUtils';
+import { useEditHistory } from '../../utils/useEditHistory';
+import BitBalanceBar from './BitBalanceBar';
 
 interface EntropyJarProps {
   lang?: Language;
@@ -35,6 +41,11 @@ const CONTENT = {
     statsDraws: 'Estrazioni inserite',
     statsBits: 'Bit di entropia forniti',
     statsEntropy: 'Entropia fisica stimata',
+    decimalThresholdNotice: (drawsNeeded: number, bits: number) =>
+      `Servono almeno ${drawsNeeded} estrazioni (~${bits} bit di entropia fisica) prima che SHA-256 sblocchi i bit di entropia e la frase seed.`,
+    sampleWarningTitle: 'Avviso Dati di Esempio — Non Usare per Fondi Reali:',
+    sampleWarningText:
+      'Questi gettoni sono stati generati nel browser con crypto.getRandomValues() solo a scopo di test e dimostrazione. Per portafogli reali, cancella questo campo ed estrai gettoni fisici offline.',
     replacementAdviceTitle: 'Regola fondamentale dell’urna:',
     replacementAdviceText:
       'Estrazione con reinserimento: dopo aver estratto e annotato un gettone, rimettilo sempre nel vaso e agita energicamente prima della successiva estrazione, garantendo un’entropia indipendente e identicamente distribuita (IID).',
@@ -68,6 +79,11 @@ const CONTENT = {
     statsDraws: 'Draws entered',
     statsBits: 'Entropy bits provided',
     statsEntropy: 'Estimated physical entropy',
+    decimalThresholdNotice: (drawsNeeded: number, bits: number) =>
+      `Collect at least ${drawsNeeded} draws (${bits} bits of physical entropy) before SHA-256 unlocks the entropy stream and seed phrase.`,
+    sampleWarningTitle: 'Sample Data Warning — Do Not Use for Real Funds:',
+    sampleWarningText:
+      'These tokens were generated in-browser via crypto.getRandomValues() for testing and demonstration only. For real funds, clear this input and draw physical tokens offline.',
     replacementAdviceTitle: 'Fundamental urn rule:',
     replacementAdviceText:
       'Drawing with replacement: after drawing and writing down a token, always return it to the jar and shake vigorously before the next draw, ensuring independent and identically distributed (IID) entropy.',
@@ -81,35 +97,84 @@ const HEX_TOKENS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 
 const BINARY_TOKENS = ['0', '1'];
 const DECIMAL_TOKENS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
+interface JarSnapshot {
+  jarType: JarType;
+  tokens: string[];
+  rawText: string;
+  usedSample: boolean;
+}
+
+const isSameJarSnapshot = (a: JarSnapshot, b: JarSnapshot) =>
+  a.jarType === b.jarType &&
+  a.rawText === b.rawText &&
+  a.tokens.length === b.tokens.length &&
+  a.usedSample === b.usedSample;
+
 export default function EntropyJar({
   lang = 'en',
   targetBits,
   onBitsGenerated,
 }: EntropyJarProps) {
   const t = CONTENT[lang];
-  const [jarType, setJarType] = useState<JarType>('hex');
-  const [tokens, setTokens] = useState<string[]>([]);
-  const [rawText, setRawText] = useState<string>('');
+  const {
+    current: jarState,
+    canUndo,
+    push: pushHistory,
+    undo: undoHistory,
+  } = useEditHistory<JarSnapshot>(
+    { jarType: 'hex', tokens: [], rawText: '', usedSample: false },
+    isSameJarSnapshot
+  );
+  const { jarType, tokens, rawText, usedSample } = jarState;
+
+  const requiredDraws =
+    jarType === 'hex'
+      ? targetBits / 4
+      : jarType === 'binary'
+        ? targetBits
+        : Math.ceil(targetBits / Math.log2(10));
+  const isTargetDrawsReached = tokens.length >= requiredDraws;
 
   const extraction = extractEntropyFromJar(tokens, jarType, targetBits);
   const availableTokens =
     jarType === 'hex' ? HEX_TOKENS : jarType === 'binary' ? BINARY_TOKENS : DECIMAL_TOKENS;
+  const prevTargetBitsRef = useRef<number>(targetBits);
 
-  const handleUpdate = (newTokens: string[], type: JarType) => {
-    setTokens(newTokens);
-    setRawText(newTokens.join(''));
-    const result = extractEntropyFromJar(newTokens, type, targetBits);
-    const info = t.sourceInfo(type.toUpperCase(), result.tokenCount, result.bits.length);
+  useEffect(() => {
+    if (prevTargetBitsRef.current === targetBits) return;
+    prevTargetBitsRef.current = targetBits;
+    if (tokens.length === 0) return;
+    const info = t.sourceInfo(jarType.toUpperCase(), extraction.tokenCount, extraction.bits.length);
+    onBitsGenerated(extraction.bits, info);
+  }, [targetBits, tokens.length, jarType, extraction.tokenCount, extraction.bits, t, onBitsGenerated]);
+
+  const syncParent = (state: JarSnapshot) => {
+    const result = extractEntropyFromJar(state.tokens, state.jarType, targetBits);
+    const info =
+      state.tokens.length === 0
+        ? t.sourceInfoEmpty(state.jarType.toUpperCase())
+        : t.sourceInfo(state.jarType.toUpperCase(), result.tokenCount, result.bits.length);
     onBitsGenerated(result.bits, info);
   };
 
+  const commitJarState = (next: JarSnapshot) => {
+    pushHistory(next);
+    syncParent(next);
+  };
+
   const addToken = (token: string) => {
-    handleUpdate([...tokens, token], jarType);
+    if (tokens.length >= requiredDraws) return;
+    const nextTokens = [...tokens, token];
+    commitJarState({
+      jarType,
+      tokens: nextTokens,
+      rawText: rawText + token,
+      usedSample,
+    });
   };
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value.toUpperCase();
-    setRawText(val);
 
     let parsed: string[] = [];
     if (jarType === 'hex') {
@@ -120,41 +185,63 @@ export default function EntropyJar({
       parsed = val.replace(/[^0-9]/g, '').split('');
     }
 
-    setTokens(parsed);
-    const result = extractEntropyFromJar(parsed, jarType, targetBits);
-    onBitsGenerated(result.bits, t.sourceInfo(jarType, parsed.length, result.bits.length));
+    if (parsed.length > requiredDraws) {
+      const capped = parsed.slice(0, requiredDraws);
+      commitJarState({
+        jarType,
+        tokens: capped,
+        rawText: tokens.length >= requiredDraws ? rawText : capped.join(''),
+        usedSample: capped.length > 0 ? usedSample : false,
+      });
+      return;
+    }
+
+    commitJarState({
+      jarType,
+      tokens: parsed,
+      rawText: val,
+      usedSample: val ? usedSample : false,
+    });
   };
 
   const handleTypeChange = (newType: JarType) => {
-    setJarType(newType);
-    setTokens([]);
-    setRawText('');
-    onBitsGenerated('', t.sourceInfoEmpty(newType));
+    commitJarState({ jarType: newType, tokens: [], rawText: '', usedSample: false });
   };
 
   const handleUndo = () => {
-    if (tokens.length > 0) {
-      handleUpdate(tokens.slice(0, -1), jarType);
+    const prev = undoHistory();
+    if (prev !== null) {
+      syncParent(prev);
     }
   };
 
   const handleClear = () => {
-    handleUpdate([], jarType);
+    commitJarState({ jarType, tokens: [], rawText: '', usedSample: false });
   };
 
   const handleLoadSample = () => {
-    let sample: string[] = [];
-    if (jarType === 'hex') {
-      sample = '7A9F3C1E842D5B0F6A2E9C17483B5D0F'.split('');
-    } else if (jarType === 'binary') {
-      sample = '1011001011010011100101010110011010110010110100111001010101100110'.split('');
-    } else {
-      sample = '8492017356281940562819405637281940561234567890'.split('');
-    }
-    handleUpdate(sample, jarType);
+    const remaining = requiredDraws - tokens.length;
+    if (remaining <= 0) return;
+    const batch = generateSampleJarTokens(remaining, jarType);
+    const nextTokens = [...tokens, ...batch];
+    commitJarState({
+      jarType,
+      tokens: nextTokens,
+      rawText: rawText + batch.join(''),
+      usedSample: true,
+    });
   };
 
-  const progressPercent = Math.min(100, (extraction.bits.length / targetBits) * 100);
+  const progressBits =
+    jarType === 'decimal'
+      ? Math.min(targetBits, Math.floor(extraction.estimatedEntropy))
+      : extraction.bits.length;
+  const progressPercent = Math.min(
+    100,
+    ((jarType === 'decimal' ? extraction.estimatedEntropy : extraction.bits.length) / targetBits) *
+      100
+  );
+  const isTargetReached = extraction.bits.length >= targetBits;
 
   const getPlaceholder = () => {
     if (jarType === 'hex') return t.inputPlaceholderHex;
@@ -179,13 +266,13 @@ export default function EntropyJar({
           <div className="text-xs font-semibold text-bitpolito/70 dark:text-white/70">
             {t.statsBits}:{' '}
             <span className="text-sm font-bold text-bitpolito dark:text-white font-mono">
-              {extraction.bits.length} / {targetBits}
+              {progressBits} / {targetBits}
             </span>
           </div>
           <div className="w-32 h-2 bg-bitpolito/20 dark:bg-white/20 rounded-full mt-1.5 overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
-                extraction.bits.length >= targetBits ? 'bg-emerald-500' : 'bg-bitpolito dark:bg-white'
+                isTargetReached ? 'bg-emerald-500' : 'bg-bitpolito dark:bg-white'
               }`}
               style={{ width: `${progressPercent}%` }}
             />
@@ -209,9 +296,15 @@ export default function EntropyJar({
             }`}
           >
             <div>
-              <div className="font-bold text-xs sm:text-sm flex items-center justify-between">
+              <div className="font-bold text-xs sm:text-sm flex items-center justify-between gap-2">
                 <span>{t.typeHex}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-400/30 text-emerald-900 dark:text-emerald-200">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                    jarType === 'hex'
+                      ? 'bg-emerald-300 text-emerald-950 dark:bg-emerald-100 dark:text-emerald-950'
+                      : 'bg-emerald-500/20 text-emerald-900 dark:bg-emerald-400/25 dark:text-emerald-200'
+                  }`}
+                >
                   {t.typeHexBadge}
                 </span>
               </div>
@@ -238,9 +331,15 @@ export default function EntropyJar({
             }`}
           >
             <div>
-              <div className="font-bold text-xs sm:text-sm flex items-center justify-between">
+              <div className="font-bold text-xs sm:text-sm flex items-center justify-between gap-2">
                 <span>{t.typeBinary}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-900 dark:text-amber-200">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                    jarType === 'binary'
+                      ? 'bg-amber-300 text-amber-950 dark:bg-amber-100 dark:text-amber-950'
+                      : 'bg-amber-500/20 text-amber-900 dark:bg-amber-400/25 dark:text-amber-200'
+                  }`}
+                >
                   {t.typeBinaryBadge}
                 </span>
               </div>
@@ -267,9 +366,15 @@ export default function EntropyJar({
             }`}
           >
             <div>
-              <div className="font-bold text-xs sm:text-sm flex items-center justify-between">
+              <div className="font-bold text-xs sm:text-sm flex items-center justify-between gap-2">
                 <span>{t.typeDecimal}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-400/30 text-blue-900 dark:text-blue-200">
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                    jarType === 'decimal'
+                      ? 'bg-sky-200 text-blue-950 dark:bg-blue-100 dark:text-blue-950'
+                      : 'bg-blue-500/20 text-blue-900 dark:bg-blue-400/25 dark:text-blue-200'
+                  }`}
+                >
                   {t.typeDecimalBadge}
                 </span>
               </div>
@@ -298,7 +403,7 @@ export default function EntropyJar({
             <button
               type="button"
               onClick={handleUndo}
-              disabled={tokens.length === 0}
+              disabled={!canUndo}
               className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
             >
               {t.btnUndo}
@@ -306,7 +411,7 @@ export default function EntropyJar({
             <button
               type="button"
               onClick={handleClear}
-              disabled={tokens.length === 0}
+              disabled={tokens.length === 0 && rawText.length === 0}
               className="text-xs px-2.5 py-1 rounded-lg border border-red-400/50 text-red-600 dark:text-red-300 hover:bg-red-500/10 disabled:opacity-40 cursor-pointer"
             >
               {t.btnClear}
@@ -314,7 +419,8 @@ export default function EntropyJar({
             <button
               type="button"
               onClick={handleLoadSample}
-              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 cursor-pointer"
+              disabled={isTargetDrawsReached}
+              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
             >
               {t.btnSample}
             </button>
@@ -336,7 +442,8 @@ export default function EntropyJar({
               key={tok}
               type="button"
               onClick={() => addToken(tok)}
-              className="w-8 h-8 rounded-lg font-mono font-bold text-xs bg-bitpolito/5 dark:bg-white/10 border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito transition-colors cursor-pointer"
+              disabled={isTargetDrawsReached}
+              className="w-8 h-8 rounded-lg font-mono font-bold text-xs bg-bitpolito/5 dark:bg-white/10 border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito hover:text-white dark:hover:bg-white dark:hover:text-bitpolito disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               {tok}
             </button>
@@ -346,7 +453,9 @@ export default function EntropyJar({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-3 text-xs">
           <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
             <span className="text-bitpolito/70 dark:text-white/70 block">{t.statsDraws}:</span>
-            <span className="font-mono font-bold text-sm">{tokens.length}</span>
+            <span className="font-mono font-bold text-sm">
+              {tokens.length} / {requiredDraws}
+            </span>
           </div>
           <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
             <span className="text-bitpolito/70 dark:text-white/70 block">{t.statsEntropy}:</span>
@@ -357,11 +466,34 @@ export default function EntropyJar({
           <div className="p-2 rounded-lg bg-bitpolito/5 dark:bg-white/5">
             <span className="text-bitpolito/70 dark:text-white/70 block">{t.statsBits}:</span>
             <span className="font-mono font-bold text-sm text-emerald-600 dark:text-emerald-400">
-              {extraction.bits.length} / {targetBits}
+              {progressBits} / {targetBits}
             </span>
           </div>
         </div>
+
+        {jarType === 'decimal' && extraction.tokenCount > 0 && !isTargetReached && (
+          <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
+            ⏳ {t.decimalThresholdNotice(requiredDraws, targetBits)}
+          </div>
+        )}
       </div>
+
+      {/* Safety warning when sample RNG data is loaded */}
+      {usedSample && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-500/15 border-2 border-red-500/40 text-red-900 dark:text-red-200 text-xs flex items-start gap-2.5"
+        >
+          <span className="text-base shrink-0">⚠️</span>
+          <div>
+            <span className="font-bold">{t.sampleWarningTitle} </span>
+            <span>{t.sampleWarningText}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Resulting Bit Balance */}
+      <BitBalanceBar bits={extraction.bits} lang={lang} />
 
       {/* Replacement Advice */}
       <div className="flex items-start gap-3 p-3.5 rounded-xl bg-bitpolito/5 dark:bg-white/5 border border-bitpolito/20 dark:border-white/20 text-xs">

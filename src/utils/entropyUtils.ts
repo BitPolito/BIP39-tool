@@ -6,6 +6,65 @@ export type DiceExtractionMethod = 'sha256' | 'modulo2' | 'rejection';
 export type JarType = 'hex' | 'binary' | 'decimal';
 export type WordCountTarget = 12 | 24;
 
+export type BitBalanceStatus = 'empty' | 'balanced' | 'moderate' | 'skewed';
+
+export interface BitBalanceStats {
+  total: number;
+  zeros: number;
+  ones: number;
+  zerosPercent: number;
+  onesPercent: number;
+  deviationFromHalf: number;
+  status: BitBalanceStatus;
+}
+
+/**
+ * Compute uniform 0s vs 1s count, percentages, and balance classification
+ * for a resulting binary entropy string.
+ */
+export function computeBitBalance(bits: string): BitBalanceStats {
+  let zeros = 0;
+  let ones = 0;
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i] === '0') zeros++;
+    else if (bits[i] === '1') ones++;
+  }
+
+  const total = zeros + ones;
+  if (total === 0) {
+    return {
+      total: 0,
+      zeros: 0,
+      ones: 0,
+      zerosPercent: 0,
+      onesPercent: 0,
+      deviationFromHalf: 0,
+      status: 'empty',
+    };
+  }
+
+  const zerosPercent = (zeros / total) * 100;
+  const onesPercent = (ones / total) * 100;
+  const deviationFromHalf = Math.abs(zerosPercent - 50);
+
+  let status: BitBalanceStatus = 'skewed';
+  if (deviationFromHalf <= 10) {
+    status = 'balanced';
+  } else if (deviationFromHalf <= 20) {
+    status = 'moderate';
+  }
+
+  return {
+    total,
+    zeros,
+    ones,
+    zerosPercent,
+    onesPercent,
+    deviationFromHalf,
+    status,
+  };
+}
+
 export function bytesToBinaryString(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i++) {
@@ -42,6 +101,80 @@ export function calculateSha256(input: string | Uint8Array): Uint8Array {
     return sha256(encoder.encode(input));
   }
   return sha256(input);
+}
+
+/**
+ * Generate cryptographically random coin flip characters ('H'/'T' or 'T'/'C')
+ * using the browser's CSPRNG for demonstration/sample batches only.
+ */
+export function generateSampleCoinFlips(
+  count: number,
+  headsSymbol = 'H',
+  tailsSymbol = 'T'
+): string {
+  if (count <= 0) return '';
+  const bytes = new Uint8Array(count);
+  crypto.getRandomValues(bytes);
+  let flips = '';
+  for (let i = 0; i < count; i++) {
+    flips += (bytes[i] & 1) === 0 ? headsSymbol : tailsSymbol;
+  }
+  return flips;
+}
+
+function randomUniformInt(maxExclusive: number): number {
+  const limit = Math.floor(256 / maxExclusive) * maxExclusive;
+  const buf = new Uint8Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) return buf[0] % maxExclusive;
+  }
+}
+
+/**
+ * Generate cryptographically random D6 dice rolls ('1'-'6') via rejection sampling
+ * for demonstration/sample batches only.
+ */
+export function generateSampleDiceRolls(count: number): string {
+  if (count <= 0) return '';
+  let rolls = '';
+  for (let i = 0; i < count; i++) {
+    rolls += String(randomUniformInt(6) + 1);
+  }
+  return rolls;
+}
+
+/**
+ * Generate cryptographically random jar tokens ('hex', 'binary', or 'decimal')
+ * for demonstration/sample batches only.
+ */
+export function generateSampleJarTokens(count: number, jarType: JarType): string[] {
+  if (count <= 0) return [];
+  if (jarType === 'hex') {
+    const bytes = new Uint8Array(count);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => (b & 0x0f).toString(16).toUpperCase());
+  }
+  if (jarType === 'binary') {
+    const bytes = new Uint8Array(count);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => ((b & 1) === 0 ? '0' : '1'));
+  }
+  const tokens: string[] = [];
+  for (let i = 0; i < count; i++) {
+    tokens.push(String(randomUniformInt(10)));
+  }
+  return tokens;
+}
+
+/**
+ * Generate a cryptographically random 64-char hex string (256 bits)
+ * for demonstration/sample photo entropy only.
+ */
+export function generateSamplePhotoHex(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return hex.encode(bytes);
 }
 
 /**
@@ -108,11 +241,11 @@ export function extractEntropyFromDice(
   const estimatedRawEntropy = rollCount * Math.log2(6);
 
   if (method === 'sha256') {
-    if (rollCount === 0) {
+    if (rollCount === 0 || estimatedRawEntropy < targetBits) {
       return {
         bits: '',
-        rollCount: 0,
-        estimatedRawEntropy: 0,
+        rollCount,
+        estimatedRawEntropy,
         discardedRolls: 0,
       };
     }
@@ -206,8 +339,8 @@ export function extractEntropyFromJar(
   // decimal
   const str = tokens.join('');
   const estimatedEntropy = tokenCount * Math.log2(10);
-  if (tokenCount === 0) {
-    return { bits: '', tokenCount: 0, estimatedEntropy: 0 };
+  if (tokenCount === 0 || estimatedEntropy < targetBits) {
+    return { bits: '', tokenCount, estimatedEntropy };
   }
   const hash = calculateSha256(str);
   const bits = bytesToBinaryString(hash).slice(0, targetBits);

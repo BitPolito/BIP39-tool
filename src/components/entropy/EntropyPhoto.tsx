@@ -5,7 +5,9 @@ import {
   calculateSha256,
   bytesToBinaryString,
   extractEntropyFromImageData,
+  generateSamplePhotoHex,
 } from '../../utils/entropyUtils';
+import BitBalanceBar from './BitBalanceBar';
 
 interface EntropyPhotoProps {
   lang?: Language;
@@ -31,6 +33,9 @@ const CONTENT = {
     lowEntropyWarningTitle: 'Attenzione: Bassa entropia visiva rilevata!',
     lowEntropyWarningDesc:
       'L’immagine fornita presenta una variazione cromatica quasi nulla (tinta unita o nero completo). Assicurati di utilizzare una foto ricca di dettagli, texture variegate e rumore del sensore.',
+    sampleWarningTitle: 'Avviso Dati di Esempio — Non Usare per Fondi Reali:',
+    sampleWarningText:
+      'Questo hash di esempio è stato generato nel browser con crypto.getRandomValues() solo a scopo di test e dimostrazione. Per portafogli reali, cancella questo campo e usa una foto reale scattata offline.',
     biasAdviceTitle: 'Rilevamento del bias nelle foto:',
     biasAdviceText:
       'Usa una foto con sufficiente dettaglio visivo, texture complesse o rumore del sensore ad alti ISO. Evita foto completamente nere (con obiettivo coperto), sfondi uniformi a tinta unita o immagini vuote, poiché sono prive dell’entropia fisica necessaria per la sicurezza crittografica.',
@@ -57,6 +62,9 @@ const CONTENT = {
     lowEntropyWarningTitle: 'Warning: Low visual entropy detected!',
     lowEntropyWarningDesc:
       'The provided image shows near-zero color variation (flat solid color or pitch black). Ensure you use a photo rich in detail, varied textures, and sensor noise.',
+    sampleWarningTitle: 'Sample Data Warning — Do Not Use for Real Funds:',
+    sampleWarningText:
+      'This sample hash was generated in-browser via crypto.getRandomValues() for testing and demonstration only. For real funds, clear this input and use a real photo offline.',
     biasAdviceTitle: 'Detecting bias in photos:',
     biasAdviceText:
       'Use a photo with sufficient visual detail, complex textures, or high-ISO sensor noise. Avoid completely black photos (lens covered), uniform solid backgrounds, or blank images, as they lack the physical entropy required for cryptographic security.',
@@ -77,10 +85,13 @@ export default function EntropyPhoto({
   const [hexInput, setHexInput] = useState<string>('');
   const [photoInfo, setPhotoInfo] = useState<string | null>(null);
   const [isLowEntropyWarning, setIsLowEntropyWarning] = useState<boolean>(false);
+  const [usedSample, setUsedSample] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const cleanHex = hexInput.replace(/[^0-9a-fA-F]/g, '');
+  const maxHexChars = 64;
+  const cleanHex = hexInput.replace(/[^0-9a-fA-F]/g, '').slice(0, maxHexChars);
+  const isMaxHexReached = cleanHex.length >= maxHexChars;
 
   const computeBits = (hex: string): { bits: string } => {
     if (hex.length === 0) return { bits: '' };
@@ -99,8 +110,10 @@ export default function EntropyPhoto({
   const { bits: currentBits } = computeBits(cleanHex);
 
   const handleUpdate = (val: string) => {
-    const clean = val.replace(/[^0-9a-fA-F]/g, '');
+    const clean = val.replace(/[^0-9a-fA-F]/g, '').slice(0, maxHexChars);
+    if (isMaxHexReached && clean.length >= cleanHex.length && val.length > hexInput.length) return;
     setHexInput(clean);
+    if (!clean) setUsedSample(false);
     const { bits } = computeBits(clean);
     const info = t.sourceInfo(clean.length, bits.length);
     onBitsGenerated(bits, info);
@@ -127,6 +140,7 @@ export default function EntropyPhoto({
           );
           setHexInput(result.hashHex);
           setIsLowEntropyWarning(result.isLowEntropy);
+          setUsedSample(false);
           setPhotoInfo(`${file.name} (${canvas.width}x${canvas.height}px)`);
           onBitsGenerated(result.bits, t.sourceInfoFile(file.name, result.bits.length));
         }
@@ -140,6 +154,7 @@ export default function EntropyPhoto({
     setHexInput('');
     setPhotoInfo(null);
     setIsLowEntropyWarning(false);
+    setUsedSample(false);
     onBitsGenerated('', t.sourceInfoEmpty);
   };
 
@@ -150,10 +165,11 @@ export default function EntropyPhoto({
   };
 
   const handleLoadSample = () => {
-    const sample = 'c2e4785b8812c75a40b8a2135f6e80b2d6945a1e2f3c4d5e6f708192a3b4c5d6';
-    setHexInput(sample);
+    if (isMaxHexReached) return;
+    const sample = generateSamplePhotoHex();
     setPhotoInfo(t.samplePhotoInfo);
     setIsLowEntropyWarning(false);
+    setUsedSample(true);
     handleUpdate(sample);
   };
 
@@ -229,7 +245,8 @@ export default function EntropyPhoto({
             <button
               type="button"
               onClick={handleLoadSample}
-              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 cursor-pointer"
+              disabled={isMaxHexReached}
+              className="text-xs px-2.5 py-1 rounded-lg border border-bitpolito/20 dark:border-white/20 hover:bg-bitpolito/10 dark:hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
               {t.btnSample}
             </button>
@@ -275,6 +292,23 @@ export default function EntropyPhoto({
           ⚠️ <b>{t.lowEntropyWarningTitle}</b> {t.lowEntropyWarningDesc}
         </div>
       )}
+
+      {/* Safety warning when sample RNG data is loaded */}
+      {usedSample && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-500/15 border-2 border-red-500/40 text-red-900 dark:text-red-200 text-xs flex items-start gap-2.5"
+        >
+          <span className="text-base shrink-0">⚠️</span>
+          <div>
+            <span className="font-bold">{t.sampleWarningTitle} </span>
+            <span>{t.sampleWarningText}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Resulting Bit Balance */}
+      <BitBalanceBar bits={currentBits} lang={lang} />
 
       {/* Bias Advice */}
       <div className="flex items-start gap-3 p-3.5 rounded-xl bg-bitpolito/5 dark:bg-white/5 border border-bitpolito/20 dark:border-white/20 text-xs">
