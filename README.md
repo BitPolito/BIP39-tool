@@ -53,4 +53,12 @@ Educational workspace covering mnemonic generation, seed derivation, and step-by
 
 ## Entropy Visualizer
 
-This section will be updated in the future.
+Interactive workspace for generating physical entropy, inspecting bias, and tracing step-by-step BIP39 mnemonic derivation:
+
+- **Physical Entropy Sources**:
+  - **Coins**: Record coin flips (`H`/`T` or `0`/`1`) with an optional Von Neumann extractor to remove physical bias (`HT` -> `0`, `TH` -> `1`, discarding `HH`/`TT`).
+  - **D6 Dice**: Record 6-sided dice rolls (`1`-`6`) using `SHA-256` hashing (~50 rolls for 128 bits, ~100 for 256 bits), `Modulo 2` (odd/even), or `Rejection Sampling` (`1`-`4` mapped to 2 bits, discarding `5` and `6`).
+  - **Entropy Jar**: Record token draws from an urn model using Hexadecimal (`0-F`, 4 bits/draw), Binary (`0`/`1`, 1 bit/draw), or Decimal (`0-9`, hashed via `SHA-256`) tokens.
+  - **Photo**: Paste a `SHA-256` hex hash or hex string, or drop a local image file (PNG/JPEG) to compute its hash client-side with low-entropy visual detection.
+- **Bit Stream & Bias Inspection**: View and directly edit the resulting binary entropy stream, monitor 0/1 bit balance, load demo sample batches, or wipe entropy state.
+- **Step-by-Step BIP39 Conversion**: Target 12-word (128-bit) or 24-word (256-bit) phrases and inspect raw entropy (`ENT`), `SHA-256` checksum (`CS`), 11-bit chunk splitting, and English BIP39 wordlist lookup.
